@@ -4,6 +4,8 @@
 
 人生副本是一个本地优先、隐私友好的开源游戏化生活面板。它把日常行动组织成任务、微冒险、成长记录和现实奖励，尤其适合用碎片时间替代无意识刷短视频，并把编程、音乐、化学等学习内容拆成可以立刻开始的小卡牌。
 
+[在线体验（当前为站点所有者私有预览）](https://lifequest-open.jiangshuzhe36.chatgpt.site)
+
 ![人生副本](public/og.png)
 
 ## 为什么做这个项目
@@ -140,4 +142,3 @@ docs/                架构与格式说明
 - 原创内置卡牌与文案：[CC BY 4.0](CONTENT_LICENSE.md)
 
 English overview: [README.en.md](README.en.md)
-

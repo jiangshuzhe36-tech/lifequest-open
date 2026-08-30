@@ -2,10 +2,12 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://lifequest-open.jiangshuzhe36.chatgpt.site'),
   title: '人生副本 · 把生活玩成一场值得期待的冒险',
   description:
     '一个隐私优先、开源的游戏化生活面板：完成任务、抽取微冒险、获得成长与真实奖励。',
   applicationName: '人生副本',
+  alternates: { canonical: '/' },
   manifest: '/manifest.webmanifest',
   icons: {
     icon: [

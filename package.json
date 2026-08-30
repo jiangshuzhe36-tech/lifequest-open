@@ -2,6 +2,8 @@
   "name": "lifequest-open",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
+  "homepage": "https://lifequest-open.jiangshuzhe36.chatgpt.site",
   "engines": {
     "node": ">=22.13.0"
   },
