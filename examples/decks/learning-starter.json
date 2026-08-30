@@ -1,0 +1,43 @@
+{
+  "format": "lifequest-deck",
+  "schemaVersion": 1,
+  "decks": [
+    {
+      "id": "deck_learning_starter",
+      "name": "学习火种示例",
+      "description": "演示如何把学习目标拆成回忆、解释和练习卡。",
+      "accent": "#6d5ee8"
+    }
+  ],
+  "cards": [
+    {
+      "id": "card_recall",
+      "deckId": "deck_learning_starter",
+      "title": "三点回忆",
+      "instruction": "不看资料，写出刚学内容的三个关键点，再打开资料核对。",
+      "minutes": 5,
+      "energy": "low",
+      "context": "desk",
+      "category": "学习",
+      "xp": 15,
+      "coins": 3,
+      "tags": ["回忆", "复习"],
+      "noPhone": true
+    },
+    {
+      "id": "card_explain",
+      "deckId": "deck_learning_starter",
+      "title": "讲给新手听",
+      "instruction": "选一个概念，用不超过五句话解释给完全没学过的人。",
+      "minutes": 10,
+      "energy": "medium",
+      "context": "any",
+      "category": "学习",
+      "xp": 25,
+      "coins": 5,
+      "tags": ["解释", "输出"],
+      "noPhone": true
+    }
+  ]
+}
+
