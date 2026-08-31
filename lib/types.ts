@@ -1,5 +1,5 @@
-export const APP_VERSION = '1.1.0';
-export const SCHEMA_VERSION = 1;
+export const APP_VERSION = '1.2.0';
+export const SCHEMA_VERSION = 2;
 
 export type ViewKey = 'today' | 'adventure' | 'rewards' | 'journey';
 export type TaskKind = 'main' | 'side' | 'daily' | 'recovery' | 'learning';
@@ -7,6 +7,7 @@ export type TaskCadence = 'daily' | 'weekly' | 'once';
 export type Energy = 'low' | 'medium' | 'high' | 'any';
 export type AdventureContext = 'any' | 'home' | 'desk' | 'outdoors';
 export type AdventureStatus = 'drawn' | 'completed' | 'skipped';
+export type LearningRating = 'again' | 'growing' | 'mastered';
 export type RedemptionStatus = 'pending' | 'used' | 'cancelled';
 
 export interface Task {
@@ -69,6 +70,9 @@ export interface AdventureRun {
   startedAt: string;
   completedAt?: string;
   skippedAt?: string;
+  learningRating?: LearningRating;
+  reviewIntervalDays?: number;
+  nextReviewDate?: string;
 }
 
 export interface ShopItem {

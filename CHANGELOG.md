@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 - 2026-08-31
+
+- Added optional learning mastery feedback with “again”, “growing”, and “mastered” review intervals, due-card counts, and guaranteed due-card priority in learning mode.
+- Added explicit one-step undo and redo controls for partial weekly quest progress, including correct reward reversal and re-earning behavior.
+- Upgraded backups to schema 2 while preserving schema-1 data without inventing learning history.
+- Hardened full-backup imports against duplicate IDs and journal dates, impossible dates, orphaned cards or transactions, inconsistent run snapshots, malformed reversals, and duplicate active reward sources.
+- Required modern deck files to use schema 1 and contain exactly one deck, while retaining legacy four-bucket deck migration.
+- Expanded domain and persistence coverage to 46 automated tests.
+
 ## 1.1.0 - 2026-08-31
 
 - Added complete custom deck and card management: rename, describe, recolor, inspect, edit, export, and safely delete while preserving historical run snapshots.

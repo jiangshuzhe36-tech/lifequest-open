@@ -17,17 +17,22 @@ import {
   completeAdventure,
   createRun,
   dayXp,
+  dueLearningCount,
   id,
   lastDays,
+  learningRatingLabel,
   levelProgress,
   localDate,
   matchAdventure,
+  parseLocalDate,
+  rateLearningRun,
   skipAdventure,
   streak,
   taskComplete,
   taskProgress,
   taskStructureLocked,
   toggleTask,
+  undoTaskProgress,
 } from '@/lib/domain';
 import {
   loadStateResult,
@@ -44,6 +49,7 @@ import type {
   AppState,
   Deck,
   Energy,
+  LearningRating,
   ShopItem,
   Task,
   TaskCadence,
@@ -555,7 +561,14 @@ export default function LifeQuestApp() {
   const importRef = useRef<HTMLInputElement>(null);
 
   function commit(next: AppState) {
-    const stamped = { ...next, updatedAt: new Date().toISOString() };
+    const previousTime = Date.parse(stateRef.current.updatedAt);
+    const nextTime = Date.parse(next.updatedAt);
+    const timestamp = Math.max(
+      new Date().getTime(),
+      Number.isFinite(previousTime) ? previousTime + 1 : 0,
+      Number.isFinite(nextTime) ? nextTime : 0,
+    );
+    const stamped = { ...next, updatedAt: new Date(timestamp).toISOString() };
     stateRef.current = stamped;
     setState(stamped);
   }
@@ -648,6 +661,7 @@ export default function LifeQuestApp() {
     (run) => run.mode === 'escape' && run.status === 'completed' && run.completedAt && localDate(run.completedAt) === today,
   ).length;
   const totalEscapes = state.adventureRuns.filter((run) => run.mode === 'escape' && run.status === 'completed').length;
+  const dueReviews = useMemo(() => dueLearningCount(state, today, deckId), [state, today, deckId]);
   const bossHealth = Math.max(0, 5 - todayEscapes);
   const journal = state.journals.find((item) => item.localDate === today) ?? {
     localDate: today,
@@ -676,6 +690,12 @@ export default function LifeQuestApp() {
 
   function handleTaskToggle(taskId: string) {
     const result = toggleTask(stateRef.current, taskId);
+    commit(result.state);
+    notify(result.message);
+  }
+
+  function handleTaskUndo(taskId: string) {
+    const result = undoTaskProgress(stateRef.current, taskId);
     commit(result.state);
     notify(result.message);
   }
@@ -709,9 +729,11 @@ export default function LifeQuestApp() {
     if (base.adventureRuns[0]?.status === 'drawn') {
       base = skipAdventure(base, base.adventureRuns[0].id).state;
     }
-    const result = matchAdventure(base, { minutes, energy, context, deckId, mode: adventureMode });
+    const result = matchAdventure(base, { minutes, energy, context, deckId, mode: adventureMode, reference: today });
     if (!result) {
-      notify('当前筛选下没有可用卡牌，请启用卡组或放宽条件');
+      notify(adventureMode === 'learn'
+        ? '当前范围没有到期或新学习卡；可切换卡组，或去随心探索提前练习。'
+        : '当前筛选下没有可用卡牌，请启用卡组或放宽条件');
       return;
     }
     const run = createRun(result.card, result.reason, adventureMode);
@@ -729,6 +751,13 @@ export default function LifeQuestApp() {
   function passCard() {
     if (!currentRun) return;
     const result = skipAdventure(stateRef.current, currentRun.id);
+    commit(result.state);
+    notify(result.message);
+  }
+
+  function rateCurrentLearning(rating: LearningRating) {
+    if (!currentRun) return;
+    const result = rateLearningRun(stateRef.current, currentRun.id, rating);
     commit(result.state);
     notify(result.message);
   }
@@ -777,7 +806,8 @@ export default function LifeQuestApp() {
     const current = stateRef.current;
     const redemption = current.redemptions.find((item) => item.id === redemptionId);
     if (!redemption || redemption.status !== 'pending') return;
-    const now = new Date();
+    const spend = current.ledger.find((entry) => entry.sourceKey === `redemption:${redemptionId}` && entry.kind === 'redemption');
+    const now = new Date(Math.max(new Date().getTime(), Date.parse(redemption.createdAt), spend ? Date.parse(spend.createdAt) : 0));
     if (action === 'use') {
       commit({
         ...current,
@@ -988,8 +1018,17 @@ export default function LifeQuestApp() {
                     <h2>{currentFocus.title}</h2>
                     <p>{currentFocus.minutes} 分钟 · {currentFocus.cadence === 'weekly' ? `本周 ${taskProgress(currentFocus, today)} / ${currentFocus.target}` : '今天最值得推进的一步'}</p>
                     <div className="focus-actions">
-                      <button className="light-button" onClick={() => handleTaskToggle(currentFocus.id)}>
-                        {taskComplete(currentFocus, today) ? '撤销完成' : currentFocus.cadence === 'weekly' ? '记录一次进度' : '标记完成'}
+                      {currentFocus.cadence === 'weekly' && taskProgress(currentFocus, today) > 0 && (
+                        <button className="ghost-button light" onClick={() => handleTaskUndo(currentFocus.id)}>− 撤销一次</button>
+                      )}
+                      <button
+                        className="light-button"
+                        disabled={currentFocus.cadence === 'weekly' && taskComplete(currentFocus, today)}
+                        onClick={() => handleTaskToggle(currentFocus.id)}
+                      >
+                        {currentFocus.cadence === 'weekly'
+                          ? taskComplete(currentFocus, today) ? '本周已达成' : '＋ 记录一次'
+                          : taskComplete(currentFocus, today) ? '撤销完成' : '标记完成'}
                       </button>
                       <span>完成可得 <strong>{currentFocus.xp} XP · {currentFocus.coins} 金币</strong></span>
                     </div>
@@ -1007,8 +1046,15 @@ export default function LifeQuestApp() {
                     const complete = taskComplete(task, today);
                     const progress = taskProgress(task, today);
                     return (
-                      <article className={`task-row ${complete ? 'done' : ''}`} key={task.id}>
-                        <button className="task-check" aria-label={`${complete ? '撤销' : '完成'}：${task.title}`} aria-pressed={complete} onClick={() => handleTaskToggle(task.id)}>{complete ? '✓' : task.cadence === 'weekly' && progress ? progress : ''}</button>
+                      <article className={`task-row ${task.cadence === 'weekly' ? 'weekly' : ''} ${complete ? 'done' : ''}`} key={task.id}>
+                        {task.cadence === 'weekly' ? (
+                          <div className="task-stepper" role="group" aria-label={`${task.title}，当前进度 ${progress}/${task.target}`}>
+                            <button disabled={progress === 0} aria-label={`撤销一次：${task.title}，当前 ${progress}/${task.target}`} onClick={() => handleTaskUndo(task.id)}>−</button>
+                            <button disabled={complete} aria-label={`记录一次：${task.title}，当前 ${progress}/${task.target}`} onClick={() => handleTaskToggle(task.id)}>{complete ? '✓' : '+'}</button>
+                          </div>
+                        ) : (
+                          <button className="task-check" aria-label={`${complete ? '撤销' : '完成'}：${task.title}`} aria-pressed={complete} onClick={() => handleTaskToggle(task.id)}>{complete ? '✓' : ''}</button>
+                        )}
                         <span className={`kind-chip ${task.kind}`}>{taskKindLabel[task.kind]}</span>
                         <div><h3>{task.title}</h3><p>{cadenceLabel[task.cadence]} · {task.minutes} 分钟{task.cadence === 'weekly' ? ` · ${progress}/${task.target}` : ''}</p></div>
                         <strong>+{task.xp} XP</strong>
@@ -1087,12 +1133,18 @@ export default function LifeQuestApp() {
             <header className="view-hero adventure-hero">
               <div><p className="eyebrow">微冒险抽卡台</p><h1>把碎片时间变成<br />一次真实的前进。</h1><p>按时间、精力、场景和主题匹配。跳过没有惩罚，也不会无限刺激你继续抽。</p></div>
               <div className="mode-switch" aria-label="冒险模式">
-                {([['escape', '逃离刷屏'], ['learn', '学习一刻'], ['explore', '随心探索']] as const).map(([key, label]) => <button key={key} aria-pressed={adventureMode === key} className={adventureMode === key ? 'active' : ''} onClick={() => { setAdventureMode(key); if (key === 'learn' && deckId === 'deck_escape') setDeckId('all'); }}>{label}</button>)}
+                {([['escape', '逃离刷屏'], ['learn', '学习一刻'], ['explore', '随心探索']] as const).map(([key, label]) => <button key={key} aria-pressed={adventureMode === key} className={adventureMode === key ? 'active' : ''} onClick={() => { setAdventureMode(key); if (key === 'learn' && deckId === 'deck_escape') setDeckId('all'); }}>{key === 'learn' && dueReviews > 0 ? `${label} · ${dueReviews} 待复习` : label}</button>)}
               </div>
             </header>
 
             <div className="adventure-layout">
               <section className="draw-panel">
+                {adventureMode === 'learn' && (
+                  <div className={`review-summary ${dueReviews ? 'has-due' : ''}`}>
+                    <strong>{dueReviews ? `${dueReviews} 张学习卡到期` : '今天没有到期卡'}</strong>
+                    <span>{dueReviews ? '当前卡组范围会先安排到期复习，再遇见新内容。' : '当前范围可抽一张新卡，完成后选择下次复习节奏。'}</span>
+                  </div>
+                )}
                 <div className="draw-controls">
                   <div className="control-group"><span>我有</span><div className="segmented" role="group" aria-label="可用时间">{[2, 5, 10, 15].map((value) => <button key={value} aria-pressed={minutes === value} className={minutes === value ? 'active' : ''} onClick={() => setMinutes(value)}>{value} 分</button>)}</div></div>
                   <label className="compact-field"><span>当前精力</span><select value={energy} onChange={(event) => setEnergy(event.target.value as Energy)}><option value="low">低电量</option><option value="medium">中等</option><option value="high">充足</option><option value="any">都可以</option></select></label>
@@ -1107,6 +1159,20 @@ export default function LifeQuestApp() {
                       <div className="card-content"><p className="eyebrow">{currentRun.mode === 'escape' ? '现实传送卡' : currentRun.mode === 'learn' ? '学习火种卡' : '微冒险卡'}</p><h2>{currentRun.card.title}</h2><p>{currentRun.card.instruction}</p><div className="tag-row">{currentRun.card.tags.map((tag) => <span key={tag}>{tag}</span>)}</div></div>
                       <div className="match-note"><span>推荐理由</span><b>{currentRun.matchReason}</b></div>
                       {currentRun.status !== 'drawn' && <p className={`card-settlement ${currentRun.status}`} role="status">{currentRun.status === 'completed' ? '✓ 已完成并结算奖励' : '已跳过，没有惩罚'}</p>}
+                      {currentRun.mode === 'learn' && currentRun.status === 'completed' && !currentRun.learningRating && (
+                        <fieldset className="learning-feedback">
+                          <legend>这次回忆感觉如何？</legend>
+                          <p>只影响下次推荐，不影响已经获得的奖励。</p>
+                          <div>
+                            <button onClick={() => rateCurrentLearning('again')}><strong>还要练</strong><span>1 天后</span></button>
+                            <button onClick={() => rateCurrentLearning('growing')}><strong>有点会</strong><span>至少 3 天后</span></button>
+                            <button onClick={() => rateCurrentLearning('mastered')}><strong>掌握了</strong><span>至少 7 天后</span></button>
+                          </div>
+                        </fieldset>
+                      )}
+                      {currentRun.mode === 'learn' && currentRun.status === 'completed' && currentRun.learningRating && currentRun.nextReviewDate && (
+                        <p className="learning-plan"><strong>{learningRatingLabel(currentRun.learningRating)}</strong> · 下次复习 {new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' }).format(parseLocalDate(currentRun.nextReviewDate))}</p>
+                      )}
                       <footer className="card-actions">
                         {currentRun.status === 'drawn' ? (
                           <><button className="ghost-button light" onClick={passCard}>这张不合适</button><button className="light-button" onClick={finishCard}>完成 · +{currentRun.card.xp} XP</button></>
@@ -1147,7 +1213,7 @@ export default function LifeQuestApp() {
             <section className="history-strip">
               <div className="section-heading"><div><p className="eyebrow">最近抽取</p><h2>冒险足迹</h2></div><span>{state.adventureRuns.filter((run) => run.status === 'completed').length} 张已完成</span></div>
               <div className="history-grid">
-                {state.adventureRuns.slice(0, 6).map((run) => <article key={run.id}><span className={run.status}>{run.status === 'completed' ? '✓' : run.status === 'skipped' ? '↷' : '…'}</span><div><h3>{run.card.title}</h3><p>{new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(run.startedAt))} · {run.card.minutes} 分钟</p></div></article>)}
+                {state.adventureRuns.slice(0, 6).map((run) => <article key={run.id}><span className={run.status}>{run.status === 'completed' ? '✓' : run.status === 'skipped' ? '↷' : '…'}</span><div><h3>{run.card.title}</h3><p>{new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(run.startedAt))} · {run.card.minutes} 分钟{run.learningRating ? ` · ${learningRatingLabel(run.learningRating)}` : ''}{run.nextReviewDate ? ` · ${run.nextReviewDate} 复习` : ''}</p></div></article>)}
                 {!state.adventureRuns.length && <div className="empty-state compact"><span>◇</span><p>抽出的第一张卡会出现在这里。</p></div>}
               </div>
             </section>
