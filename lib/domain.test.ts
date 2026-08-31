@@ -1,20 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultState } from './defaults';
 import {
+  achievementViews,
   balance,
+  claimAchievement,
   completeAdventure,
   createRun,
   dayXp,
   dueLearningCount,
+  growthSnapshot,
   levelProgress,
   localDate,
   matchAdventure,
   rateLearningRun,
+  redeemShopItem,
+  skipAdventure,
+  settleRedemption,
   sourceActive,
   streak,
   taskComplete,
   taskProgress,
   taskStructureLocked,
+  syncAchievements,
   toggleTask,
   undoTaskProgress,
 } from './domain';
@@ -219,6 +226,12 @@ describe('micro adventures', () => {
     expect(Date.parse(completed.state.ledger[0].createdAt)).toBeGreaterThanOrEqual(Date.parse(run.startedAt));
   });
 
+  it('does not silently skip a missing adventure', () => {
+    const state = createDefaultState(new Date(2026, 7, 30, 10, 0));
+    expect(skipAdventure(state, 'missing-run').error).toBeTruthy();
+    expect(state.adventureRuns).toHaveLength(0);
+  });
+
   it('keeps the escape deck out of learning mode', () => {
     const state = createDefaultState(new Date(2026, 7, 30, 8, 0));
     const result = matchAdventure(state, {
@@ -367,5 +380,154 @@ describe('streaks', () => {
     ];
     expect(dayXp(ledger, '2026-08-30')).toBe(0);
     expect(dayXp([...ledger].reverse(), '2026-08-30')).toBe(0);
+  });
+});
+
+describe('achievements and reward settlement', () => {
+  it('unlocks once, stays unlocked after reversal, and claims exactly once', () => {
+    const started = new Date(2026, 7, 30, 9, 0);
+    const acted = toggleTask(createDefaultState(started), 'task_main_seed', started).state;
+    const synced = syncAchievements(acted, new Date(2026, 7, 30, 9, 1));
+    expect(synced.unlocked.map((entry) => entry.id)).toContain('first_action');
+    expect(syncAchievements(synced.state, new Date(2026, 7, 30, 9, 2)).unlocked).toHaveLength(0);
+
+    const undone = undoTaskProgress(synced.state, 'task_main_seed', new Date(2026, 7, 30, 9, 3)).state;
+    const permanent = achievementViews(undone, '2026-08-30').find((entry) => entry.id === 'first_action')!;
+    expect(permanent).toMatchObject({ status: 'ready', percent: 100, value: 1 });
+
+    const claimed = claimAchievement(undone, 'first_action', new Date(2026, 7, 30, 9, 4));
+    expect(balance(claimed.state.ledger)).toEqual({ xp: 15, coins: 3 });
+    expect(claimed.state.ledger.filter((entry) => entry.kind === 'achievement_reward')).toHaveLength(1);
+    expect(claimAchievement(claimed.state, 'first_action').error).toBe('settled');
+    expect(streak(claimed.state.ledger, '2026-08-30')).toBe(0);
+  });
+
+  it('keeps achievement claim timestamps monotonic when the clock moves backwards', () => {
+    const started = new Date(2026, 7, 30, 10, 0);
+    const acted = toggleTask(createDefaultState(started), 'task_main_seed', started).state;
+    const synced = syncAchievements(acted, new Date(2026, 7, 30, 10, 1)).state;
+    const claimed = claimAchievement(synced, 'first_action', new Date(2026, 7, 30, 9, 0)).state;
+    const unlock = claimed.achievementUnlocks.find((entry) => entry.achievementId === 'first_action')!;
+    expect(Date.parse(unlock.claimedAt!)).toBeGreaterThanOrEqual(Date.parse(unlock.unlockedAt));
+    expect(claimed.ledger[0].createdAt).toBe(unlock.claimedAt);
+  });
+
+  it('keeps business events on real time when only the revision clock is in the future', () => {
+    const now = new Date(2026, 7, 30, 10, 0);
+    const state = createDefaultState(now);
+    state.updatedAt = new Date(2026, 8, 30, 10, 0).toISOString();
+    const acted = toggleTask(state, 'task_main_seed', now).state;
+    expect(acted.tasks.find((task) => task.id === 'task_main_seed')!.checkIns.at(-1)).toBe(now.toISOString());
+    expect(acted.ledger[0].createdAt).toBe(now.toISOString());
+    expect(acted.updatedAt).toBe(state.updatedAt);
+
+    const synced = syncAchievements(acted, new Date(2026, 7, 30, 10, 1)).state;
+    expect(synced.achievementUnlocks[0].unlockedAt).toBe(new Date(2026, 7, 30, 10, 1).toISOString());
+    expect(synced.updatedAt).toBe(state.updatedAt);
+  });
+
+  it('does not count future ledger events toward present achievements', () => {
+    const state = createDefaultState(new Date(2026, 7, 30, 10, 0));
+    state.ledger = [{
+      id: 'future-action', sourceKey: 'task:task_main_seed:2026-08-31', kind: 'task_reward', xpDelta: 50, coinDelta: 5,
+      note: '未来行动', createdAt: '2026-08-31T10:00:00.000Z', localDate: '2026-08-31',
+    }];
+    expect(achievementViews(state, '2026-08-30').find((entry) => entry.id === 'first_action')).toMatchObject({ value: 0, status: 'locked' });
+  });
+
+  it('redeems active items from their current definition but refunds the immutable snapshot', () => {
+    const now = new Date(2026, 7, 30, 12, 0);
+    const state = createDefaultState(now);
+    state.ledger = [{
+      id: 'opening', sourceKey: 'legacy:opening-balance', kind: 'legacy', xpDelta: 0, coinDelta: 100,
+      note: '余额', createdAt: now.toISOString(), localDate: '2026-08-30',
+    }];
+    const redeemed = redeemShopItem(state, 'reward_drink', new Date(2026, 7, 30, 12, 1));
+    expect(balance(redeemed.state.ledger).coins).toBe(70);
+    expect(redeemed.state.redemptions[0]).toMatchObject({ itemTitle: '喜欢的饮品', cost: 30, status: 'pending' });
+
+    const repriced = {
+      ...redeemed.state,
+      shop: redeemed.state.shop.map((item) => item.id === 'reward_drink' ? { ...item, title: '改名', cost: 99 } : item),
+    };
+    const cancelled = settleRedemption(repriced, redeemed.state.redemptions[0].id, 'cancel', new Date(2026, 7, 30, 12, 2));
+    expect(balance(cancelled.state.ledger).coins).toBe(100);
+    expect(cancelled.state.redemptions[0]).toMatchObject({ itemTitle: '喜欢的饮品', cost: 30, status: 'cancelled' });
+    expect(settleRedemption(cancelled.state, redeemed.state.redemptions[0].id, 'cancel').error).toBe('settled');
+  });
+
+  it('rejects insufficient funds and archived rewards', () => {
+    const state = createDefaultState(new Date(2026, 7, 30, 12, 0));
+    expect(redeemShopItem(state, 'reward_drink').error).toBe('insufficient_coins');
+    state.shop = state.shop.map((item) => item.id === 'reward_drink' ? { ...item, active: false } : item);
+    expect(redeemShopItem(state, 'reward_drink').error).toBe('unavailable');
+  });
+
+  it('marks a coupon used once without changing its balance and keeps time monotonic', () => {
+    const now = new Date(2026, 7, 30, 12, 0);
+    const state = createDefaultState(now);
+    state.ledger = [{
+      id: 'opening', sourceKey: 'legacy:opening-balance', kind: 'legacy', xpDelta: 0, coinDelta: 100,
+      note: '余额', createdAt: now.toISOString(), localDate: '2026-08-30',
+    }];
+    const redeemed = redeemShopItem(state, 'reward_drink', new Date(2026, 7, 30, 12, 1)).state;
+    const couponId = redeemed.redemptions[0].id;
+    const used = settleRedemption(redeemed, couponId, 'use', new Date(2026, 7, 30, 11, 0));
+    expect(balance(used.state.ledger).coins).toBe(70);
+    expect(used.state.redemptions[0].status).toBe('used');
+    expect(Date.parse(used.state.redemptions[0].usedAt!)).toBeGreaterThanOrEqual(Date.parse(redeemed.redemptions[0].createdAt));
+    expect(settleRedemption(used.state, couponId, 'use').error).toBe('settled');
+  });
+});
+
+describe('growth analytics', () => {
+  it('removes a cross-day reversed reward from the day it was earned', () => {
+    const state = createDefaultState(new Date(2026, 7, 26, 12, 0));
+    state.ledger = [
+      { id: 'reverse', sourceKey: 'task:task_main_seed:2026-08-25', kind: 'reversal', xpDelta: -50, coinDelta: -5, note: '撤销', createdAt: '2026-08-26T09:00:00.000Z', localDate: '2026-08-26', reversesId: 'reward' },
+      { id: 'reward', sourceKey: 'task:task_main_seed:2026-08-25', kind: 'task_reward', xpDelta: 50, coinDelta: 5, note: '完成', createdAt: '2026-08-25T09:00:00.000Z', localDate: '2026-08-25' },
+    ];
+    const snapshot = growthSnapshot(state, 7, '2026-08-26');
+    expect(snapshot.earnedXp).toBe(0);
+    expect(snapshot.actionCount).toBe(0);
+    expect(dayXp(state.ledger, '2026-08-25')).toBe(0);
+    expect(snapshot.days.at(-1)?.cumulativeXp).toBe(0);
+  });
+
+  it('separates tasks, adventures, and achievement bonuses without inflating active days', () => {
+    const state = createDefaultState(new Date(2026, 7, 30, 12, 0));
+    state.ledger = [
+      { id: 'bonus', sourceKey: 'achievement:first_action', kind: 'achievement_reward', xpDelta: 15, coinDelta: 3, note: '成就', createdAt: '2026-08-30T12:00:00.000Z', localDate: '2026-08-30' },
+      { id: 'adventure', sourceKey: 'adventure:run-a', kind: 'adventure_reward', xpDelta: 20, coinDelta: 2, note: '冒险', createdAt: '2026-08-30T11:00:00.000Z', localDate: '2026-08-30' },
+      { id: 'task', sourceKey: 'task:task_main_seed:2026-08-30', kind: 'task_reward', xpDelta: 30, coinDelta: 3, note: '任务', createdAt: '2026-08-30T10:00:00.000Z', localDate: '2026-08-30' },
+      { id: 'opening', sourceKey: 'legacy:opening-balance', kind: 'legacy', xpDelta: 500, coinDelta: 0, note: '期初', createdAt: '2026-08-30T08:00:00.000Z', localDate: '2026-08-30' },
+    ];
+    const snapshot = growthSnapshot(state, 7, '2026-08-30');
+    expect(snapshot).toMatchObject({ taskXp: 30, adventureXp: 20, bonusXp: 15, earnedXp: 65, actionCount: 2, activeDays: 1 });
+    expect(snapshot.days.at(-1)).toMatchObject({ totalXp: 65, cumulativeXp: 565 });
+  });
+
+  it('compares equal rolling windows and fills every date in order', () => {
+    const state = createDefaultState(new Date(2026, 7, 30, 12, 0));
+    state.ledger = [
+      { id: 'current', sourceKey: 'task:task_main_seed:2026-08-30', kind: 'task_reward', xpDelta: 50, coinDelta: 5, note: '本期', createdAt: '2026-08-30T09:00:00.000Z', localDate: '2026-08-30' },
+      { id: 'previous', sourceKey: 'task:task_main_seed:2026-08-23', kind: 'task_reward', xpDelta: 20, coinDelta: 2, note: '前期', createdAt: '2026-08-23T09:00:00.000Z', localDate: '2026-08-23' },
+    ];
+    const snapshot = growthSnapshot(state, 7, '2026-08-30');
+    expect(snapshot.days).toHaveLength(7);
+    expect(snapshot.days[0].date).toBe('2026-08-24');
+    expect(snapshot.days.at(-1)?.date).toBe('2026-08-30');
+    expect(snapshot).toMatchObject({ earnedXp: 50, previousXp: 20, xpDelta: 30 });
+  });
+
+  it('keeps a negative legacy calibration raw until later XP offsets it', () => {
+    const state = createDefaultState(new Date(2026, 7, 30, 12, 0));
+    state.ledger = [
+      { id: 'earned', sourceKey: 'task:task_main_seed:2026-08-30', kind: 'task_reward', xpDelta: 50, coinDelta: 5, note: '完成', createdAt: '2026-08-30T12:00:00.000Z', localDate: '2026-08-30' },
+      { id: 'calibration', sourceKey: 'legacy:opening-balance', kind: 'legacy', xpDelta: -50, coinDelta: -5, note: '校准', createdAt: '2026-08-30T11:00:00.000Z', localDate: '2026-08-24' },
+    ];
+    const snapshot = growthSnapshot(state, 7, '2026-08-30');
+    expect(snapshot.days.slice(0, -1).every((day) => day.cumulativeXp === 0)).toBe(true);
+    expect(snapshot.days.at(-1)?.cumulativeXp).toBe(balance(state.ledger).xp);
   });
 });

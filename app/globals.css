@@ -209,7 +209,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .mode-switch button { border: 1px solid rgb(255 255 255 / 24%); border-radius: 13px; padding: 12px 15px; color: rgb(255 255 255 / 68%); background: rgb(255 255 255 / 8%); font-weight: 800; text-align: left; }
 .mode-switch button.active { color: var(--deep-violet); background: white; border-color: white; box-shadow: 0 9px 22px rgb(30 20 90 / 18%); }
 .adventure-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(310px, .7fr); gap: 24px; align-items: start; }
-.draw-panel, .deck-library, .history-strip, .shop-section, .coupon-section, .chart-card, .badge-card, .ledger-section { border: 1px solid var(--line); border-radius: 26px; background: var(--panel); padding: 24px; }
+.draw-panel, .deck-library, .history-strip, .shop-section, .coupon-section, .chart-card, .badge-card, .ledger-section, .reward-inbox, .achievement-section, .composition-card, .cumulative-card { border: 1px solid var(--line); border-radius: 26px; background: var(--panel); padding: 24px; }
 .review-summary { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 16px; padding: 12px 14px; border: 1px solid #d9d4f4; border-radius: 14px; color: #514b7c; background: #f2efff; }
 .review-summary.has-due { color: #285b46; border-color: #c7e1d3; background: #e9f7ef; }
 .review-summary strong { font-size: 13px; }
@@ -290,26 +290,52 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .wallet-card span, .journey-score span { display: block; color: #8a6b21; font-size: 11px; font-weight: 900; text-transform: uppercase; letter-spacing: .1em; }
 .wallet-card strong, .journey-score strong { display: block; margin: 8px 0 4px; font-size: 46px; line-height: 1; }
 .wallet-card p, .journey-score p { font-size: 11px; }
+.reward-inbox { display: flex; align-items: center; justify-content: space-between; gap: 24px; background: linear-gradient(120deg, #fffdf4, #fff8dc); border-color: #e9dba9; }
+.reward-inbox > div:first-child { max-width: 470px; }
+.reward-inbox > div:first-child p:not(.eyebrow) { font-size: 12px; }
+.inbox-rewards { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.inbox-rewards button { min-height: 58px; display: grid; grid-template-columns: 32px auto; column-gap: 9px; align-items: center; padding: 9px 12px; border: 1px solid #e5d69c; border-radius: 14px; color: var(--ink); background: white; text-align: left; }
+.inbox-rewards button > span { grid-row: 1 / span 2; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 10px; background: var(--amber); }
+.inbox-rewards button b { font-size: 11px; }
+.inbox-rewards button small { color: var(--muted); font-size: 9px; }
+.inbox-rewards .inbox-more { display: block; min-height: 58px; color: var(--deep-violet); font-size: 11px; font-weight: 900; }
+.shop-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: end; margin-bottom: 18px; }
+.filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter-pills button, .window-switch button { min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: #f7f5ef; font-size: 11px; font-weight: 800; }
+.filter-pills button.active, .window-switch button.active { color: white; border-color: var(--ink); background: var(--ink); }
+.shop-toolbar label { display: grid; gap: 5px; color: var(--muted); font-size: 10px; font-weight: 800; }
+.shop-toolbar select { min-height: 44px; padding: 7px 32px 7px 10px; border: 1px solid var(--line); border-radius: 11px; color: var(--ink); background: white; }
 .shop-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-.shop-card { min-height: 260px; display: flex; flex-direction: column; justify-content: space-between; gap: 22px; padding: 22px; border: 1px solid color-mix(in srgb, var(--shop-accent) 65%, #c9c4b7); border-radius: 22px; background: color-mix(in srgb, var(--shop-accent) 36%, white); position: relative; overflow: hidden; }
-.shop-card::after { content: ""; position: absolute; width: 120px; height: 120px; right: -65px; top: -66px; border-radius: 50%; border: 1px dashed #967e43; opacity: .22; }
+.shop-card { min-height: 320px; display: flex; flex-direction: column; justify-content: space-between; gap: 15px; padding: 22px; border: 1px solid color-mix(in srgb, var(--shop-accent) 65%, #c9c4b7); border-radius: 22px; background: color-mix(in srgb, var(--shop-accent) 36%, white); position: relative; overflow: hidden; }
+.shop-card::after { content: ""; position: absolute; width: 120px; height: 120px; right: -65px; top: -66px; border-radius: 50%; border: 1px dashed #967e43; opacity: .22; pointer-events: none; }
+.shop-card.archived { background: #f1efe9; border-color: #d8d4ca; }
+.shop-card.affordable { box-shadow: 0 12px 30px color-mix(in srgb, var(--shop-accent) 40%, transparent); }
+.shop-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-right: 50px; }
 .shop-symbol { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 14px; background: white; box-shadow: 0 8px 18px rgb(60 50 20 / 8%); }
+.category-chip { padding: 5px 8px; border-radius: 999px; color: #635f52; background: rgb(255 255 255 / 66%); font-size: 10px; font-weight: 900; }
 .shop-card h2 { font-size: 25px; }
-.shop-card > div > p:not(.eyebrow) { min-height: 48px; font-size: 12px; }
+.shop-card > div > p:not(.eyebrow) { min-height: 48px; overflow-wrap: anywhere; font-size: 12px; }
+.shop-cost-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 10px; }
+.shop-cost-line b { color: var(--ink); }
+.shop-progress { height: 8px; overflow: hidden; border-radius: 999px; background: rgb(255 255 255 / 75%); }
+.shop-progress i { display: block; height: 100%; border-radius: inherit; background: var(--deep-violet); }
 .shop-card footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .shop-card footer strong { font-size: 19px; }
-.shop-card footer button { min-width: 82px; min-height: 40px; border: 0; border-radius: 12px; color: white; background: var(--ink); font-weight: 900; }
-.archive-reward { position: absolute; top: 18px; right: 16px; border: 0; color: #8f8878; background: transparent; font-weight: 900; }
+.shop-card footer button { min-width: 104px; min-height: 44px; border: 0; border-radius: 12px; color: white; background: var(--ink); font-size: 11px; font-weight: 900; }
+.edit-reward { position: absolute; min-width: 48px; min-height: 44px; top: 16px; right: 14px; border: 0; border-radius: 11px; color: #625f55; background: rgb(255 255 255 / 72%); font-size: 10px; font-weight: 900; z-index: 1; }
+.shop-empty { min-height: 320px; }
+.coupon-filters { margin-bottom: 15px; }
 .coupon-list { display: grid; gap: 9px; }
 .coupon-row { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; gap: 13px; padding: 15px 16px 15px 24px; border: 1px solid #e4decf; border-radius: 17px; background: #fffcf2; overflow: hidden; }
-.coupon-row.used, .coupon-row.cancelled { opacity: .55; }
+.coupon-row.used, .coupon-row.cancelled { background: #f4f2ed; }
 .coupon-punch { position: absolute; left: -8px; top: calc(50% - 8px); width: 16px; height: 16px; border-radius: 50%; background: var(--paper); border: 1px solid #e4decf; }
 .ticket-mini { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 13px; background: var(--amber); }
 .coupon-row h3 { margin: 0 0 3px; }
-.coupon-row p { font-size: 10px; }
+.coupon-row p { margin-bottom: 3px; overflow-wrap: anywhere; font-size: 10px; }
+.coupon-row small { color: var(--muted); font-size: 9px; }
 .coupon-row > strong { color: #87651b; }
 .coupon-actions { display: flex; gap: 7px; }
-.coupon-actions button { min-height: 36px; border: 0; border-radius: 10px; padding: 8px 10px; color: white; background: var(--ink); font-size: 11px; font-weight: 800; }
+.coupon-actions button { min-height: 44px; border: 0; border-radius: 10px; padding: 8px 11px; color: white; background: var(--ink); font-size: 11px; font-weight: 800; }
 .coupon-actions .ghost-button { color: var(--ink); background: transparent; border: 1px solid var(--line); }
 
 .journey-hero { color: white; background: linear-gradient(120deg, #1f233a, #313650 67%, #424760); box-shadow: 0 20px 42px rgb(32 34 58 / 18%); }
@@ -318,6 +344,63 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 .journey-score { background: rgb(255 255 255 / 9%); border-color: rgb(255 255 255 / 13%); box-shadow: none; }
 .journey-score span { color: #d3d6e9; }
 .journey-score strong { color: var(--amber); }
+.growth-overview { display: grid; gap: 20px; }
+.growth-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.growth-kpis article { min-height: 126px; display: grid; align-content: center; gap: 5px; padding: 18px; border: 1px solid var(--line); border-radius: 19px; background: var(--panel); }
+.growth-kpis span { color: var(--muted); font-size: 10px; font-weight: 800; }
+.growth-kpis strong { font-size: 30px; letter-spacing: -.04em; }
+.growth-kpis small { color: var(--muted); font-size: 10px; }
+.window-switch { display: flex; gap: 5px; padding: 4px; border-radius: 999px; background: #efede7; }
+.window-switch button { min-height: 40px; border: 0; background: transparent; }
+.growth-legend { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 10px; color: var(--muted); font-size: 10px; font-weight: 800; }
+.growth-legend span, .composition-stats span { display: flex; align-items: center; gap: 6px; }
+.growth-legend i, .composition-stats i { width: 9px; height: 9px; border-radius: 3px; }
+.task { background: var(--violet); }
+.adventure { background: #57aa83; }
+.bonus { background: #e3af2f; }
+.growth-chart { height: 260px; display: grid; grid-template-columns: repeat(7, minmax(30px, 1fr)); gap: 10px; align-items: end; overflow-x: auto; padding: 24px 3px 4px; }
+.growth-chart:focus-visible { outline: 3px solid var(--blue); outline-offset: 5px; border-radius: 10px; }
+.growth-chart.days-28 { grid-template-columns: repeat(28, minmax(20px, 1fr)); gap: 5px; }
+.growth-column { height: 100%; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; }
+.growth-column > span { min-height: 14px; color: var(--muted); font-size: 9px; font-weight: 800; }
+.growth-column > b { min-height: 14px; color: var(--muted); font-size: 9px; white-space: nowrap; }
+.growth-bar { width: min(36px, 72%); min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; border-radius: 9px 9px 3px 3px; background: #ece9e2; }
+.growth-bar > i { display: block; min-height: 0; width: 100%; }
+.growth-column.today .growth-bar { outline: 2px solid rgb(77 63 192 / 28%); outline-offset: 2px; }
+.chart-empty-note { margin-top: 12px; padding: 12px; border-radius: 13px; background: #f5f3ed; font-size: 11px; text-align: center; }
+.growth-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.composition-card h2, .cumulative-card h2 { margin-bottom: 20px; }
+.composition-bar { height: 18px; display: flex; overflow: hidden; border-radius: 999px; background: #ece9e2; }
+.composition-bar i { display: block; height: 100%; }
+.composition-stats { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 17px; color: var(--muted); font-size: 10px; }
+.composition-stats b { color: var(--ink); }
+.cumulative-ridge { height: 90px; display: flex; align-items: end; gap: 2px; padding-top: 6px; border-bottom: 1px solid var(--line); }
+.cumulative-ridge i { flex: 1; min-width: 2px; border-radius: 4px 4px 0 0; background: linear-gradient(to top, #dad5ff, var(--violet)); opacity: .84; }
+.cumulative-card > p:last-child { margin-top: 14px; font-size: 10px; }
+.achievement-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.achievement-card { min-height: 240px; display: flex; flex-direction: column; gap: 13px; padding: 18px; border: 1px solid #e2dfd6; border-radius: 19px; background: #f7f5f0; }
+.achievement-card.ready { border-color: #d7bd62; background: #fff8dd; box-shadow: 0 10px 24px rgb(129 97 21 / 9%); }
+.achievement-card.claimed { border-color: #bddacb; background: #eef9f3; }
+.achievement-head { display: grid; grid-template-columns: 46px 1fr; gap: 11px; align-items: center; }
+.achievement-head > span { width: 46px; height: 46px; display: grid; place-items: center; border-radius: 15px; color: #777267; background: #e7e4dc; font-size: 22px; }
+.achievement-card.ready .achievement-head > span { color: #745716; background: var(--amber); }
+.achievement-card.claimed .achievement-head > span { color: #2f6e53; background: var(--mint); }
+.achievement-head small { color: var(--muted); font-size: 9px; font-weight: 900; text-transform: uppercase; letter-spacing: .07em; }
+.achievement-head h3 { margin: 3px 0 0; font-size: 16px; }
+.achievement-card > p { min-height: 38px; font-size: 11px; }
+.achievement-progress-line { display: flex; justify-content: space-between; gap: 8px; margin-top: auto; color: var(--muted); font-size: 9px; }
+.achievement-progress-line b { color: #725714; }
+.achievement-progress { height: 8px; overflow: hidden; border-radius: 999px; background: #e1ded6; }
+.achievement-progress i { display: block; height: 100%; border-radius: inherit; background: #aaa49a; }
+.achievement-card.ready .achievement-progress i { background: #d4a82f; }
+.achievement-card.claimed .achievement-progress i { background: #58a47e; }
+.achievement-card > button { min-height: 44px; border: 0; border-radius: 12px; color: white; background: var(--ink); font-size: 11px; font-weight: 900; }
+.claimed-label { min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; color: #397b5e; background: #dff3e8; font-size: 11px; font-weight: 900; }
+.achievement-notice { position: fixed; right: 24px; bottom: 24px; z-index: 80; width: min(360px, calc(100% - 32px)); display: grid; grid-template-columns: 46px 1fr 44px; gap: 12px; align-items: center; padding: 15px; border: 1px solid #d6bd65; border-radius: 18px; background: #fff8dc; box-shadow: 0 18px 45px rgb(43 37 18 / 20%); }
+.achievement-notice > span { width: 46px; height: 46px; display: grid; place-items: center; border-radius: 14px; color: #745716; background: var(--amber); font-size: 22px; }
+.achievement-notice b { font-size: 12px; }
+.achievement-notice p { margin-top: 3px; font-size: 10px; }
+.achievement-notice button { width: 44px; height: 44px; border: 0; border-radius: 10px; color: var(--muted); background: rgb(255 255 255 / 70%); font-size: 20px; }
 .analytics-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(300px, .7fr); gap: 24px; }
 .bar-chart { height: 240px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 12px; align-items: end; padding: 28px 5px 4px; }
 .bar-chart > div { height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 7px; }
@@ -397,6 +480,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
   .draw-controls { grid-template-columns: 1fr 1fr; }
   .shop-grid { grid-template-columns: repeat(2, 1fr); }
   .history-grid { grid-template-columns: repeat(2, 1fr); }
+  .achievement-grid { grid-template-columns: repeat(2, 1fr); }
+  .growth-kpis { grid-template-columns: repeat(2, 1fr); }
 }
 
 @media (max-width: 920px) {
@@ -406,6 +491,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
   .deck-library { position: static; }
   .view-hero { align-items: flex-start; }
   .shop-grid { grid-template-columns: 1fr 1fr; }
+  .shop-toolbar { grid-template-columns: 1fr 1fr; }
+  .shop-toolbar .filter-pills { grid-column: 1 / -1; }
+  .reward-inbox { align-items: flex-start; flex-direction: column; }
+  .inbox-rewards { justify-content: flex-start; }
 }
 
 @media (max-width: 720px) {
@@ -416,7 +505,7 @@ button:disabled { cursor: not-allowed; opacity: .48; }
   .mode-switch { grid-template-columns: repeat(3, 1fr); margin-top: 24px; }
   .mode-switch button { padding: 10px 7px; text-align: center; font-size: 10px; }
   .wallet-card, .journey-score { margin-top: 24px; min-width: 0; }
-  .draw-panel, .deck-library, .history-strip, .shop-section, .coupon-section, .chart-card, .badge-card, .ledger-section { padding: 17px; border-radius: 21px; }
+  .draw-panel, .deck-library, .history-strip, .shop-section, .coupon-section, .chart-card, .badge-card, .ledger-section, .reward-inbox, .achievement-section, .composition-card, .cumulative-card { padding: 17px; border-radius: 21px; }
   .draw-controls { grid-template-columns: 1fr; }
   .review-summary { align-items: flex-start; flex-direction: column; gap: 4px; }
   .review-summary span { text-align: left; }
@@ -431,6 +520,10 @@ button:disabled { cursor: not-allowed; opacity: .48; }
   .coupon-actions { grid-column: 2 / -1; }
   .analytics-grid { gap: 15px; }
   .bar-chart { gap: 5px; }
+  .growth-detail-grid { grid-template-columns: 1fr; gap: 15px; }
+  .growth-chart { gap: 5px; }
+  .achievement-grid { grid-template-columns: 1fr; }
+  .achievement-notice { right: 16px; bottom: 86px; }
   .ledger-list article { grid-template-columns: 34px 1fr; }
   .ledger-list article > strong { grid-column: 2; }
   .modal-card { padding: 19px; border-radius: 22px; }
@@ -458,15 +551,23 @@ button:disabled { cursor: not-allowed; opacity: .48; }
   .card-actions { flex-direction: column-reverse; }
   .learning-feedback > div { grid-template-columns: 1fr; }
   .status-label { margin: 0; text-align: center; }
+  .shop-toolbar { grid-template-columns: 1fr; }
+  .shop-toolbar .filter-pills { grid-column: auto; }
+  .growth-kpis { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .growth-kpis article { min-height: 108px; padding: 14px; }
+  .growth-kpis strong { font-size: 25px; }
+  .chart-card .section-heading { align-items: flex-start; flex-direction: column; }
+  .window-switch { width: 100%; }
+  .window-switch button { flex: 1; }
 }
 
 @media (forced-colors: active) {
   button, input, textarea, select, .task-row, .drawn-card, .shop-card { border: 1px solid ButtonText; }
-  .progress-track i, .boss-health i, .bar-chart i { forced-color-adjust: none; background: Highlight; }
+  .progress-track i, .boss-health i, .bar-chart i, .shop-progress i, .achievement-progress i, .growth-bar i, .composition-bar i, .cumulative-ridge i { forced-color-adjust: none; background: Highlight; }
 }
 
 @media print {
-  .side-rail, .topbar, button, .toast { display: none !important; }
+  .side-rail, .topbar, button, .toast, .achievement-notice { display: none !important; }
   .app-shell { display: block; }
   .dashboard, .view-page { padding: 0; }
 }

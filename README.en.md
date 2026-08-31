@@ -9,9 +9,10 @@ LifeQuest is a local-first, privacy-friendly, open-source life dashboard that tu
 - Built-in anti-scroll, programming, music, and chemistry decks.
 - Full custom card and deck management: inspect, edit, rename, recolor, import, export, and safe deletion with history preserved.
 - Optional “again / growing / mastered” learning feedback, 1 / 3 / 7-day starting intervals, due counts, and guaranteed due-card priority without changing earned rewards.
-- Reward shop with claimable coupons and refunds.
-- Daily journal, seven-day activity chart, streaks, and badges.
-- Schema-2 JSON backup and restore with strict identity, date, relationship, and ledger validation, protected raw-data recovery, and migration from schema 1 or the legacy v4 HTML.
+- A 12-achievement catalog with permanent unlocks, bronze/silver/gold tiers, explicit one-time claims, and auditable rewards.
+- Reward shop categories, filters, stable sorting, affordability progress, editing, reversible archiving, claimable coupons, and snapshot-safe refunds.
+- Daily journal, 7/28-day effective-XP trends, rolling-period comparison, task/adventure composition, cumulative growth, and streaks.
+- Schema-3 JSON backup and restore with strict identity, date, achievement, relationship, and ledger validation, protected raw-data recovery, and migration from schemas 1/2 or the legacy v4 HTML.
 - Responsive UI with modal focus management, reduced-motion support, and an offline app shell.
 
 ## Privacy

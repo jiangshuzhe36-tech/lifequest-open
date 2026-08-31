@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0 - 2026-08-31
+
+- Added a 12-achievement catalog with permanent unlocks, visible progress, bronze/silver/gold tiers, explicit one-time reward claims, and auditable achievement ledger entries.
+- Added deterministic reward feedback without loot-box mechanics: achievements unlock automatically but never spend or grant currency until the user claims them.
+- Upgraded the reward shop with categories, affordability and archive filters, stable sorting, per-item progress, editing, reversible archiving, and immutable redemption snapshots.
+- Moved redemption, claim, use, cancellation, and refund transitions into tested domain functions with monotonic settlement timestamps.
+- Rebuilt the journey dashboard with 7/28-day effective-XP curves, task/adventure/achievement composition, rolling-period comparison, active-day metrics, and cumulative growth contours.
+- Fixed cross-day reversals leaving phantom XP in daily growth charts and excluded legacy opening balances from recent action trends.
+- Upgraded backups to schema 3 with strict achievement claim relationships and completed-adventure reward validation.
+- Canonicalized previously migrated legacy-task rewards so schema 1/2 backups remain portable and stable after repeated reloads.
+- Expanded domain and persistence coverage to 67 automated tests.
+
 ## 1.2.0 - 2026-08-31
 
 - Added optional learning mastery feedback with “again”, “growing”, and “mastered” review intervals, due-card counts, and guaranteed due-card priority in learning mode.

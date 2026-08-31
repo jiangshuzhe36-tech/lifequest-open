@@ -1,5 +1,5 @@
 import { createDefaultState } from './defaults';
-import { clampInt, id, localDate, parseLocalDate, weekStart } from './domain';
+import { ACHIEVEMENTS, clampInt, dateWithinWeek, id, localDate, parseLocalDate, syncAchievements, weekStart } from './domain';
 import {
   APP_VERSION,
   SCHEMA_VERSION,
@@ -9,6 +9,7 @@ import {
   type Energy,
   type AdventureContext,
   type LearningRating,
+  type RewardCategory,
   type TaskCadence,
   type TaskKind,
 } from './types';
@@ -63,16 +64,19 @@ const assertUnique = <T>(items: T[], key: (item: T) => string, label: string) =>
 };
 
 const validateLedgerIntegrity = (ledger: AppState['ledger']) => {
+  const positiveRewards = ledger.filter((entry) =>
+    ['task_reward', 'adventure_reward', 'achievement_reward'].includes(entry.kind),
+  );
+  for (const reward of positiveRewards) {
+    if (reward.xpDelta < 0 || reward.coinDelta < 0 || (reward.xpDelta === 0 && reward.coinDelta === 0)) {
+      throw new Error(`奖励记录 ${reward.id} 的金额无效。`);
+    }
+  }
   const rewards = new Map(
     ledger
       .filter((entry) => ['task_reward', 'adventure_reward'].includes(entry.kind))
       .map((entry) => [entry.id, entry]),
   );
-  for (const reward of rewards.values()) {
-    if (reward.xpDelta < 0 || reward.coinDelta < 0 || (reward.xpDelta === 0 && reward.coinDelta === 0)) {
-      throw new Error(`奖励记录 ${reward.id} 的金额无效。`);
-    }
-  }
 
   const redemptionBySource = new Map<string, AppState['ledger'][number]>();
   for (const entry of ledger) {
@@ -138,16 +142,36 @@ const validateLedgerIntegrity = (ledger: AppState['ledger']) => {
   }
 };
 
+const validateLedgerBalances = (ledger: AppState['ledger']) => {
+  const groups = new Map<string, number>();
+  for (const entry of ledger) {
+    groups.set(entry.createdAt, (groups.get(entry.createdAt) ?? 0) + entry.coinDelta);
+  }
+  let coins = 0;
+  for (const [, delta] of [...groups.entries()].sort(([left], [right]) => left.localeCompare(right))) {
+    coins += delta;
+    if (coins < 0) throw new Error('账本时间序列出现金币余额透支。');
+  }
+};
+
 const validateLedgerRelationships = (
   ledger: AppState['ledger'],
   tasks: AppState['tasks'],
   runs: AppState['adventureRuns'],
   redemptions: AppState['redemptions'],
+  achievementUnlocks: AppState['achievementUnlocks'],
 ) => {
   const runById = new Map(runs.map((run) => [run.id, run]));
   const redemptionById = new Map(redemptions.map((redemption) => [redemption.id, redemption]));
+  const achievementById = new Map(ACHIEVEMENTS.map((achievement) => [achievement.id, achievement]));
+  const unlockById = new Map(achievementUnlocks.map((unlock) => [unlock.achievementId, unlock]));
   const spendsByRedemption = new Map<string, AppState['ledger']>();
   const refundsByRedemption = new Map<string, AppState['ledger']>();
+  const rewardsByRun = new Map<string, AppState['ledger']>();
+  const rewardsByAchievement = new Map<string, AppState['ledger']>();
+  const reversedRewardIds = new Set(
+    ledger.filter((entry) => entry.kind === 'reversal' && entry.reversesId).map((entry) => entry.reversesId!),
+  );
   for (const entry of ledger) {
     if (entry.kind === 'task_reward') {
       const task = [...tasks]
@@ -158,10 +182,17 @@ const validateLedgerRelationships = (
       const validPeriod = task?.cadence === 'once'
         ? period === 'once'
         : task?.cadence === 'weekly'
-          ? calendarPeriod && weekStart(period) === period
-          : calendarPeriod;
+          ? calendarPeriod && weekStart(period) === period && dateWithinWeek(entry.localDate, period)
+          : calendarPeriod && entry.localDate === period;
       if (!task || !validPeriod) {
         throw new Error(`任务奖励 ${entry.id} 没有对应的任务。`);
+      }
+      if (task && !reversedRewardIds.has(entry.id)) {
+        // Check-ins currently keep their UTC instant but not the original local day. Avoid
+        // reinterpreting them in the importing device's time zone; exact instant matching is portable.
+        if (task.checkIns.length < task.target || !task.checkIns.includes(entry.createdAt)) {
+          throw new Error(`任务奖励 ${entry.id} 没有对应的达标进度。`);
+        }
       }
     }
     if (entry.kind === 'adventure_reward') {
@@ -171,17 +202,36 @@ const validateLedgerRelationships = (
         !run ||
         run.status !== 'completed' ||
         entry.xpDelta !== run.card.xp ||
-        entry.coinDelta !== run.card.coins
+        entry.coinDelta !== run.card.coins ||
+        entry.createdAt !== run.completedAt
       ) {
         throw new Error(`冒险奖励 ${entry.id} 没有匹配的已完成冒险。`);
       }
+      rewardsByRun.set(runId, [...(rewardsByRun.get(runId) ?? []), entry]);
+    }
+    if (entry.kind === 'achievement_reward') {
+      const achievementId = entry.sourceKey.startsWith('achievement:')
+        ? entry.sourceKey.slice('achievement:'.length)
+        : '';
+      const achievement = achievementById.get(achievementId);
+      const unlock = unlockById.get(achievementId);
+      if (
+        !achievement ||
+        !unlock?.claimedAt ||
+        entry.xpDelta !== unlock.rewardXp ||
+        entry.coinDelta !== unlock.rewardCoins ||
+        entry.createdAt !== unlock.claimedAt
+      ) {
+        throw new Error(`成就奖励 ${entry.id} 没有匹配的领取记录。`);
+      }
+      rewardsByAchievement.set(achievementId, [...(rewardsByAchievement.get(achievementId) ?? []), entry]);
     }
     if (entry.kind === 'redemption') {
       const redemptionId = entry.sourceKey.startsWith('redemption:')
         ? entry.sourceKey.slice('redemption:'.length)
         : '';
       const redemption = redemptionById.get(redemptionId);
-      if (!redemption || entry.coinDelta !== -redemption.cost) {
+      if (!redemption || entry.coinDelta !== -redemption.cost || entry.createdAt !== redemption.createdAt) {
         throw new Error(`兑换扣款 ${entry.id} 没有匹配的兑换记录。`);
       }
       spendsByRedemption.set(redemptionId, [...(spendsByRedemption.get(redemptionId) ?? []), entry]);
@@ -189,10 +239,24 @@ const validateLedgerRelationships = (
     if (entry.kind === 'refund') {
       const redemptionId = entry.sourceKey.startsWith('refund:') ? entry.sourceKey.slice('refund:'.length) : '';
       const redemption = redemptionById.get(redemptionId);
-      if (!redemption || redemption.status !== 'cancelled' || entry.coinDelta !== redemption.cost) {
+      if (!redemption || redemption.status !== 'cancelled' || entry.coinDelta !== redemption.cost || entry.createdAt !== redemption.cancelledAt) {
         throw new Error(`退款记录 ${entry.id} 没有匹配的已取消兑换。`);
       }
       refundsByRedemption.set(redemptionId, [...(refundsByRedemption.get(redemptionId) ?? []), entry]);
+    }
+  }
+
+  for (const run of runs) {
+    const rewards = rewardsByRun.get(run.id) ?? [];
+    if (run.status === 'completed' ? rewards.length !== 1 : rewards.length !== 0) {
+      throw new Error(`冒险 ${run.id} 的奖励状态不一致。`);
+    }
+  }
+
+  for (const unlock of achievementUnlocks) {
+    const rewards = rewardsByAchievement.get(unlock.achievementId) ?? [];
+    if (unlock.claimedAt ? rewards.length !== 1 : rewards.length !== 0) {
+      throw new Error(`成就 ${unlock.achievementId} 的领奖状态不一致。`);
     }
   }
 
@@ -259,7 +323,7 @@ export function normalizeState(raw: unknown, now = new Date()): AppState {
   const ledger = strictArray(source.ledger, '账本', 10000).map((entry, index) => {
     const item = (entry ?? {}) as Record<string, unknown>;
     const createdAt = strictIso(item.createdAt, `第 ${index + 1} 条账本记录的时间`);
-    const ledgerKinds = ['task_reward', 'adventure_reward', 'redemption', 'reversal', 'refund', 'legacy'] as const;
+    const ledgerKinds = ['task_reward', 'adventure_reward', 'achievement_reward', 'redemption', 'reversal', 'refund', 'legacy'] as const;
     if (!ledgerKinds.includes(item.kind as (typeof ledgerKinds)[number])) {
       throw new Error(`第 ${index + 1} 条账本记录的类型无效。`);
     }
@@ -277,6 +341,42 @@ export function normalizeState(raw: unknown, now = new Date()): AppState {
         : {}),
     };
   });
+
+  if (sourceSchema < 3) {
+    const reversedRewardIds = new Set(
+      ledger.filter((entry) => entry.kind === 'reversal' && entry.reversesId).map((entry) => entry.reversesId!),
+    );
+    const canonicalizedLegacyRewardTimes: string[] = [];
+    for (const entry of ledger) {
+      if (entry.kind !== 'task_reward' || reversedRewardIds.has(entry.id)) continue;
+      const task = tasks.find(
+        (candidate) =>
+          candidate.cadence === 'once' &&
+          candidate.id.startsWith('legacy_task_') &&
+          entry.sourceKey === `task:${candidate.id}:once`,
+      );
+      const matchingCheckIn = task?.checkIns.at(-1);
+      if (matchingCheckIn && !task!.checkIns.includes(entry.createdAt)) {
+        // Schema 1/2 HTML migrations stamped the reward at import time. Persist the
+        // portable causal instant now so every later schema-3 reload can validate strictly.
+        entry.createdAt = matchingCheckIn;
+        canonicalizedLegacyRewardTimes.push(matchingCheckIn);
+      }
+    }
+    if (canonicalizedLegacyRewardTimes.length) {
+      const calibrationFloor = canonicalizedLegacyRewardTimes.sort().at(-1)!;
+      for (const entry of ledger) {
+        if (
+          entry.kind === 'legacy' &&
+          entry.sourceKey === 'legacy:opening-balance' &&
+          entry.coinDelta < 0 &&
+          entry.createdAt < calibrationFloor
+        ) {
+          entry.createdAt = calibrationFloor;
+        }
+      }
+    }
+  }
 
   const decks: Deck[] = strictArray(source.decks, '卡组列表', 100).map((entry, index) => {
     const item = (entry ?? {}) as Record<string, unknown>;
@@ -404,11 +504,16 @@ export function normalizeState(raw: unknown, now = new Date()): AppState {
 
   const shop = strictArray(source.shop, '现实奖励列表', 300).map((entry, index) => {
     const item = (entry ?? {}) as Record<string, unknown>;
+    const itemId = strictIdentifier(item.id, `第 ${index + 1} 个现实奖励`, 120);
+    const legacyCategory = ({ reward_book: 'growth', reward_trip: 'experience', reward_drink: 'treat' } as const)[
+      itemId as 'reward_book' | 'reward_trip' | 'reward_drink'
+    ] ?? 'treat';
     return {
-      id: strictIdentifier(item.id, `第 ${index + 1} 个现实奖励`, 120),
+      id: itemId,
       title: text(item.title, '未命名奖励', 120),
       description: text(item.description, '', 400),
       cost: clampInt(item.cost, 1, 100000, 30),
+      category: oneOf<RewardCategory>(item.category, ['rest', 'experience', 'growth', 'treat'], legacyCategory),
       accent: /^#[0-9a-f]{6}$/i.test(String(item.accent)) ? String(item.accent) : '#ffdc8a',
       active: item.active !== false,
       createdAt: strictIso(item.createdAt, `第 ${index + 1} 个现实奖励的创建时间`),
@@ -458,6 +563,34 @@ export function normalizeState(raw: unknown, now = new Date()): AppState {
     };
   });
 
+  const achievementIds = new Set(ACHIEVEMENTS.map((achievement) => achievement.id));
+  const achievementUnlocks = strictArray(
+    sourceSchema < 3 ? [] : source.achievementUnlocks,
+    '成就解锁记录',
+    ACHIEVEMENTS.length,
+  ).map((entry, index) => {
+    const item = (entry ?? {}) as Record<string, unknown>;
+    const achievementId = strictIdentifier(item.achievementId, `第 ${index + 1} 条成就记录`, 120);
+    if (!achievementIds.has(achievementId)) throw new Error(`第 ${index + 1} 条成就记录包含未知成就：${achievementId}`);
+    const unlockedAt = strictIso(item.unlockedAt, `成就“${achievementId}”的解锁时间`);
+    const rewardXp = Number(item.rewardXp);
+    const rewardCoins = Number(item.rewardCoins);
+    if (!Number.isInteger(rewardXp) || rewardXp < 0 || rewardXp > 100000) {
+      throw new Error(`成就“${achievementId}”的 XP 奖励快照无效。`);
+    }
+    if (!Number.isInteger(rewardCoins) || rewardCoins < 0 || rewardCoins > 100000) {
+      throw new Error(`成就“${achievementId}”的金币奖励快照无效。`);
+    }
+    if (rewardXp === 0 && rewardCoins === 0) throw new Error(`成就“${achievementId}”的奖励快照为空。`);
+    const claimedAt = item.claimedAt === undefined
+      ? undefined
+      : strictIso(item.claimedAt, `成就“${achievementId}”的领取时间`);
+    if (claimedAt && Date.parse(claimedAt) < Date.parse(unlockedAt)) {
+      throw new Error(`成就“${achievementId}”的领取时间早于解锁时间。`);
+    }
+    return { achievementId, unlockedAt, rewardXp, rewardCoins, ...(claimedAt ? { claimedAt } : {}) };
+  });
+
   assertUnique(tasks, (item) => item.id, '任务 ID');
   assertUnique(ledger, (item) => item.id, '账本 ID');
   assertUnique(decks, (item) => item.id, '卡组 ID');
@@ -466,10 +599,12 @@ export function normalizeState(raw: unknown, now = new Date()): AppState {
   assertUnique(shop, (item) => item.id, '现实奖励 ID');
   assertUnique(redemptions, (item) => item.id, '兑换 ID');
   assertUnique(journals, (item) => item.localDate, '复盘日期');
+  assertUnique(achievementUnlocks, (item) => item.achievementId, '成就 ID');
   validateLedgerIntegrity(ledger);
-  validateLedgerRelationships(ledger, tasks, runs, redemptions);
+  validateLedgerRelationships(ledger, tasks, runs, redemptions, achievementUnlocks);
+  validateLedgerBalances(ledger);
 
-  return {
+  const normalized: AppState = {
     format: 'lifequest-backup',
     schemaVersion: SCHEMA_VERSION,
     appVersion: APP_VERSION,
@@ -496,10 +631,12 @@ export function normalizeState(raw: unknown, now = new Date()): AppState {
     decks,
     cards,
     adventureRuns: runs,
+    achievementUnlocks,
     shop,
     redemptions,
     journals,
   };
+  return syncAchievements(normalized, now).state;
 }
 
 export type LoadStateResult =
@@ -633,6 +770,7 @@ export function migrateLegacyState(raw: Record<string, unknown>, now = new Date(
       title: text(item.title, '旧版奖励', 120),
       description: text(item.desc, '', 400),
       cost: clampInt(item.cost, 1, 100000, 30),
+      category: 'treat' as const,
       accent: '#ffdc8a',
       active: true,
       createdAt: stamp,
@@ -660,11 +798,15 @@ export function migrateLegacyState(raw: Record<string, unknown>, now = new Date(
       xpDelta: task.xp,
       coinDelta: task.coins,
       note: `旧版已完成任务：${task.title}`,
-      createdAt: stamp,
+      createdAt: task.checkIns.at(-1) ?? stamp,
       localDate: legacyDate,
     }));
   const rewardedXp = completedTaskRewards.reduce((sum, entry) => sum + entry.xpDelta, 0);
   const rewardedCoins = completedTaskRewards.reduce((sum, entry) => sum + entry.coinDelta, 0);
+  const calibrationAt = new Date(Math.max(
+    Date.parse(stamp),
+    ...completedTaskRewards.map((entry) => Date.parse(entry.createdAt)),
+  )).toISOString();
   state.ledger = [
     ...completedTaskRewards,
     {
@@ -674,7 +816,7 @@ export function migrateLegacyState(raw: Record<string, unknown>, now = new Date(
       xpDelta: clampInt(raw.xp, 0, 1_000_000, 0) - rewardedXp,
       coinDelta: clampInt(raw.gold, 0, 1_000_000, 0) - rewardedCoins,
       note: '旧版期初余额校准',
-      createdAt: stamp,
+      createdAt: calibrationAt,
       localDate: legacyDate,
     },
   ];
@@ -687,7 +829,7 @@ export function migrateLegacyState(raw: Record<string, unknown>, now = new Date(
       mood: 3,
     },
   ];
-  return state;
+  return syncAchievements(state, now).state;
 }
 
 export type ImportResult =

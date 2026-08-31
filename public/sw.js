@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lifequest-shell-v3';
+const CACHE_NAME = 'lifequest-shell-v4';
 const BASE = new URL('./', self.location.href);
 const SHELL_FILES = [
   new URL('manifest.webmanifest', BASE).href,

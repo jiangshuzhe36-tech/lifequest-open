@@ -1,5 +1,5 @@
-export const APP_VERSION = '1.2.0';
-export const SCHEMA_VERSION = 2;
+export const APP_VERSION = '1.3.0';
+export const SCHEMA_VERSION = 3;
 
 export type ViewKey = 'today' | 'adventure' | 'rewards' | 'journey';
 export type TaskKind = 'main' | 'side' | 'daily' | 'recovery' | 'learning';
@@ -9,6 +9,8 @@ export type AdventureContext = 'any' | 'home' | 'desk' | 'outdoors';
 export type AdventureStatus = 'drawn' | 'completed' | 'skipped';
 export type LearningRating = 'again' | 'growing' | 'mastered';
 export type RedemptionStatus = 'pending' | 'used' | 'cancelled';
+export type RewardCategory = 'rest' | 'experience' | 'growth' | 'treat';
+export type AchievementTier = 'bronze' | 'silver' | 'gold';
 
 export interface Task {
   id: string;
@@ -27,7 +29,7 @@ export interface Task {
 export interface LedgerEntry {
   id: string;
   sourceKey: string;
-  kind: 'task_reward' | 'adventure_reward' | 'redemption' | 'reversal' | 'refund' | 'legacy';
+  kind: 'task_reward' | 'adventure_reward' | 'achievement_reward' | 'redemption' | 'reversal' | 'refund' | 'legacy';
   xpDelta: number;
   coinDelta: number;
   note: string;
@@ -80,9 +82,18 @@ export interface ShopItem {
   title: string;
   description: string;
   cost: number;
+  category: RewardCategory;
   accent: string;
   active: boolean;
   createdAt: string;
+}
+
+export interface AchievementUnlock {
+  achievementId: string;
+  unlockedAt: string;
+  rewardXp: number;
+  rewardCoins: number;
+  claimedAt?: string;
 }
 
 export interface Redemption {
@@ -132,6 +143,7 @@ export interface AppState {
   decks: Deck[];
   cards: AdventureCard[];
   adventureRuns: AdventureRun[];
+  achievementUnlocks: AchievementUnlock[];
   shop: ShopItem[];
   redemptions: Redemption[];
   journals: DailyJournal[];

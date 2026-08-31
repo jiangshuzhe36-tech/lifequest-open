@@ -12,25 +12,30 @@ import {
 } from 'react';
 import { createDefaultState } from '@/lib/defaults';
 import {
+  achievementViews,
   balance,
+  claimAchievement,
   clampInt,
   completeAdventure,
   createRun,
   dayXp,
   dueLearningCount,
+  growthSnapshot,
   id,
-  lastDays,
   learningRatingLabel,
   levelProgress,
   localDate,
   matchAdventure,
   parseLocalDate,
   rateLearningRun,
+  redeemShopItem,
+  settleRedemption,
   skipAdventure,
   streak,
   taskComplete,
   taskProgress,
   taskStructureLocked,
+  syncAchievements,
   toggleTask,
   undoTaskProgress,
 } from '@/lib/domain';
@@ -50,6 +55,7 @@ import type {
   Deck,
   Energy,
   LearningRating,
+  RewardCategory,
   ShopItem,
   Task,
   TaskCadence,
@@ -76,6 +82,20 @@ const cadenceLabel: Record<TaskCadence, string> = {
   daily: '每日',
   weekly: '每周',
   once: '一次',
+};
+
+const rewardCategoryLabel: Record<RewardCategory, string> = {
+  treat: '小确幸',
+  rest: '休息恢复',
+  growth: '成长投入',
+  experience: '体验探索',
+};
+
+const rewardCategoryAccent: Record<RewardCategory, string> = {
+  treat: '#ffdc8a',
+  rest: '#c9e7f3',
+  growth: '#c8f3df',
+  experience: '#d9d2ff',
 };
 
 function greeting() {
@@ -168,7 +188,8 @@ function Modal({
       window.cancelAnimationFrame(frame);
       document.removeEventListener('keydown', listener);
       document.body.style.overflow = previousOverflow;
-      previousFocus?.focus();
+      if (previousFocus?.isConnected) previousFocus.focus();
+      else document.querySelector<HTMLElement>('.wordmark')?.focus();
     };
   }, []);
 
@@ -295,35 +316,49 @@ function TaskEditor({
 }
 
 function RewardEditor({
+  item,
   onSave,
+  onArchive,
   onClose,
 }: {
+  item?: ShopItem;
   onSave: (item: ShopItem) => void;
+  onArchive?: () => void;
   onClose: () => void;
 }) {
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [cost, setCost] = useState(30);
+  const [title, setTitle] = useState(item?.title ?? '');
+  const [description, setDescription] = useState(item?.description ?? '');
+  const [cost, setCost] = useState(item?.cost ?? 30);
+  const [category, setCategory] = useState<RewardCategory>(item?.category ?? 'treat');
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!title.trim()) return;
     onSave({
-      id: id('reward'),
+      id: item?.id ?? id('reward'),
       title: title.trim().slice(0, 120),
       description: description.trim().slice(0, 400),
       cost: clampInt(cost, 1, 100000, 30),
-      accent: ['#ffdc8a', '#c8f3df', '#d9d2ff', '#ffd4c9'][Math.floor(Math.random() * 4)],
-      active: true,
-      createdAt: new Date().toISOString(),
+      category,
+      accent: rewardCategoryAccent[category],
+      active: item?.active ?? true,
+      createdAt: item?.createdAt ?? new Date().toISOString(),
     });
   }
   return (
-    <Modal title="添加现实奖励" description="奖励是生活本来就值得拥有的好东西，不是对休息的许可。" onClose={onClose}>
+    <Modal title={item ? '编辑现实奖励' : '添加现实奖励'} description="奖励是生活本来就值得拥有的好东西，不是对休息的许可。" onClose={onClose}>
       <form className="form-stack" onSubmit={submit}>
         <label className="field"><span>奖励名称</span><input autoFocus required maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="例如：去看一场电影" /></label>
         <label className="field"><span>如何领取</span><textarea maxLength={400} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="写得具体一些，让期待更真实" /></label>
-        <label className="field"><span>所需金币</span><input type="number" min="1" max="100000" value={cost} onChange={(event) => setCost(Number(event.target.value))} /></label>
-        <footer className="modal-actions"><span /><button type="button" className="ghost-button" onClick={onClose}>取消</button><button className="primary-button" disabled={!title.trim()}>上架奖励</button></footer>
+        <div className="form-grid">
+          <label className="field"><span>奖励分类</span><select value={category} onChange={(event) => setCategory(event.target.value as RewardCategory)}>{Object.entries(rewardCategoryLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+          <label className="field"><span>所需金币</span><input type="number" min="1" max="100000" value={cost} onChange={(event) => setCost(Number(event.target.value))} /></label>
+        </div>
+        <footer className="modal-actions">
+          {item && onArchive && <button type="button" className="danger-link" onClick={onArchive}>{item.active ? '归档奖励' : '重新上架'}</button>}
+          <span />
+          <button type="button" className="ghost-button" onClick={onClose}>取消</button>
+          <button className="primary-button" disabled={!title.trim()}>{item ? '保存修改' : '上架奖励'}</button>
+        </footer>
       </form>
     </Modal>
   );
@@ -549,7 +584,13 @@ export default function LifeQuestApp() {
   const [today, setToday] = useState(() => localDate());
   const [toast, setToast] = useState('');
   const [editingTask, setEditingTask] = useState<Task | 'new' | null>(null);
-  const [showRewardEditor, setShowRewardEditor] = useState(false);
+  const [editingReward, setEditingReward] = useState<ShopItem | 'new' | null>(null);
+  const [shopStatus, setShopStatus] = useState<'active' | 'affordable' | 'locked' | 'archived'>('active');
+  const [shopCategory, setShopCategory] = useState<'all' | RewardCategory>('all');
+  const [shopSort, setShopSort] = useState<'recommended' | 'low' | 'high' | 'newest'>('recommended');
+  const [couponFilter, setCouponFilter] = useState<'pending' | 'used' | 'cancelled' | 'all'>('pending');
+  const [growthWindow, setGrowthWindow] = useState<7 | 28>(28);
+  const [achievementNotice, setAchievementNotice] = useState('');
   const [cardEditor, setCardEditor] = useState<{ card?: AdventureCard; initialDeckId?: string } | null>(null);
   const [managingDeckId, setManagingDeckId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
@@ -559,6 +600,7 @@ export default function LifeQuestApp() {
   const [deckId, setDeckId] = useState('all');
   const [adventureMode, setAdventureMode] = useState<'escape' | 'learn' | 'explore'>('escape');
   const importRef = useRef<HTMLInputElement>(null);
+  const redeemingRef = useRef<string | null>(null);
 
   function commit(next: AppState) {
     const previousTime = Date.parse(stateRef.current.updatedAt);
@@ -569,14 +611,25 @@ export default function LifeQuestApp() {
       Number.isFinite(nextTime) ? nextTime : 0,
     );
     const stamped = { ...next, updatedAt: new Date(timestamp).toISOString() };
-    stateRef.current = stamped;
-    setState(stamped);
+    const synced = syncAchievements(stamped, new Date());
+    stateRef.current = synced.state;
+    setState(synced.state);
+    if (synced.unlocked.length) {
+      const names = synced.unlocked.slice(0, 2).map((achievement) => achievement.title).join('、');
+      setAchievementNotice(synced.unlocked.length > 2 ? `${names} 等 ${synced.unlocked.length} 项` : names);
+    }
   }
 
   function notify(message: string) {
     setToast(message);
     window.setTimeout(() => setToast((current) => (current === message ? '' : current)), 2800);
   }
+
+  useEffect(() => {
+    if (!achievementNotice) return;
+    const timer = window.setTimeout(() => setAchievementNotice(''), 8000);
+    return () => window.clearTimeout(timer);
+  }, [achievementNotice]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -670,6 +723,45 @@ export default function LifeQuestApp() {
     tomorrowSeed: '',
     mood: 3,
   };
+  const achievements = useMemo(() => achievementViews(state, today), [state, today]);
+  const readyAchievements = achievements.filter((achievement) => achievement.status === 'ready');
+  const claimedAchievements = achievements.filter((achievement) => achievement.status === 'claimed').length;
+  const growth = useMemo(() => growthSnapshot(state, growthWindow, today), [state, growthWindow, today]);
+  const growthMaxCumulative = Math.max(1, ...growth.days.map((day) => day.cumulativeXp));
+  const growthActionXp = growth.taskXp + growth.adventureXp;
+  const activeShop = useMemo(
+    () => state.shop.filter((item) => item.active).sort((left, right) => left.cost - right.cost),
+    [state.shop],
+  );
+  const nextReward =
+    activeShop.find((item) => item.cost <= totals.coins) ??
+    activeShop.find((item) => item.cost > totals.coins) ??
+    activeShop[0];
+  const visibleShop = useMemo(() => {
+    const filtered = state.shop.filter((item) => {
+      if (shopCategory !== 'all' && item.category !== shopCategory) return false;
+      if (shopStatus === 'archived') return !item.active;
+      if (!item.active) return false;
+      if (shopStatus === 'affordable') return totals.coins >= item.cost;
+      if (shopStatus === 'locked') return totals.coins < item.cost;
+      return true;
+    });
+    return filtered.sort((left, right) => {
+      if (shopSort === 'low') return left.cost - right.cost || left.createdAt.localeCompare(right.createdAt);
+      if (shopSort === 'high') return right.cost - left.cost || left.createdAt.localeCompare(right.createdAt);
+      if (shopSort === 'newest') return right.createdAt.localeCompare(left.createdAt);
+      const leftGroup = left.active && left.cost <= totals.coins ? 0 : left.active ? 1 : 2;
+      const rightGroup = right.active && right.cost <= totals.coins ? 0 : right.active ? 1 : 2;
+      return leftGroup - rightGroup || Math.max(0, left.cost - totals.coins) - Math.max(0, right.cost - totals.coins) || left.cost - right.cost;
+    });
+  }, [state.shop, shopCategory, shopStatus, shopSort, totals.coins]);
+  const visibleCoupons = useMemo(() => state.redemptions
+    .filter((item) => couponFilter === 'all' || item.status === couponFilter)
+    .sort((left, right) => {
+      const leftPriority = left.status === 'pending' ? 0 : 1;
+      const rightPriority = right.status === 'pending' ? 0 : 1;
+      return leftPriority - rightPriority || right.createdAt.localeCompare(left.createdAt);
+    }), [state.redemptions, couponFilter]);
 
   function updateJournal(patch: Partial<typeof journal>) {
     const current = stateRef.current;
@@ -724,6 +816,31 @@ export default function LifeQuestApp() {
     notify('任务已归档');
   }
 
+  function saveReward(item: ShopItem) {
+    const current = stateRef.current;
+    const exists = current.shop.some((entry) => entry.id === item.id);
+    commit({
+      ...current,
+      shop: exists
+        ? current.shop.map((entry) => entry.id === item.id ? item : entry)
+        : [item, ...current.shop],
+    });
+    setEditingReward(null);
+    notify(exists ? '奖励已更新，历史奖励券保持原样' : '奖励已上架');
+  }
+
+  function toggleRewardActive(item: ShopItem) {
+    if (item.active && !window.confirm('归档后无法兑换，但历史奖励券会保留。确定归档吗？')) return;
+    commit({
+      ...stateRef.current,
+      shop: stateRef.current.shop.map((entry) =>
+        entry.id === item.id ? { ...entry, active: !entry.active } : entry,
+      ),
+    });
+    setEditingReward(null);
+    notify(item.active ? '奖励已归档，可随时恢复' : '奖励已重新上架');
+  }
+
   function drawCard() {
     let base = stateRef.current;
     if (base.adventureRuns[0]?.status === 'drawn') {
@@ -763,81 +880,27 @@ export default function LifeQuestApp() {
   }
 
   function redeem(item: ShopItem) {
-    const current = stateRef.current;
-    const wallet = balance(current.ledger);
-    if (wallet.coins < item.cost) {
-      notify(`还差 ${item.cost - wallet.coins} 金币`);
-      return;
-    }
-    const now = new Date();
-    const redemptionId = id('redemption');
-    commit({
-      ...current,
-      ledger: [
-        {
-          id: id('ledger'),
-          sourceKey: `redemption:${redemptionId}`,
-          kind: 'redemption',
-          xpDelta: 0,
-          coinDelta: -item.cost,
-          note: `兑换奖励：${item.title}`,
-          createdAt: now.toISOString(),
-          localDate: localDate(now),
-        },
-        ...current.ledger,
-      ],
-      redemptions: [
-        {
-          id: redemptionId,
-          itemId: item.id,
-          itemTitle: item.title,
-          itemDescription: item.description,
-          cost: item.cost,
-          status: 'pending',
-          createdAt: now.toISOString(),
-        },
-        ...current.redemptions,
-      ],
-    });
-    notify(`已兑换“${item.title}”，记得真的去领取`);
+    if (redeemingRef.current === item.id) return;
+    if (!window.confirm(`确认花费 ${item.cost} 金币兑换“${item.title}”吗？`)) return;
+    redeemingRef.current = item.id;
+    const result = redeemShopItem(stateRef.current, item.id);
+    commit(result.state);
+    notify(result.message);
+    window.setTimeout(() => {
+      if (redeemingRef.current === item.id) redeemingRef.current = null;
+    }, 600);
   }
 
   function updateRedemption(redemptionId: string, action: 'use' | 'cancel') {
-    const current = stateRef.current;
-    const redemption = current.redemptions.find((item) => item.id === redemptionId);
-    if (!redemption || redemption.status !== 'pending') return;
-    const spend = current.ledger.find((entry) => entry.sourceKey === `redemption:${redemptionId}` && entry.kind === 'redemption');
-    const now = new Date(Math.max(new Date().getTime(), Date.parse(redemption.createdAt), spend ? Date.parse(spend.createdAt) : 0));
-    if (action === 'use') {
-      commit({
-        ...current,
-        redemptions: current.redemptions.map((item) =>
-          item.id === redemptionId ? { ...item, status: 'used', usedAt: now.toISOString() } : item,
-        ),
-      });
-      notify('已标记为领取，愿这份奖励让生活更丰盈');
-      return;
-    }
-    commit({
-      ...current,
-      ledger: [
-        {
-          id: id('ledger'),
-          sourceKey: `refund:${redemptionId}`,
-          kind: 'refund',
-          xpDelta: 0,
-          coinDelta: redemption.cost,
-          note: `取消兑换：${redemption.itemTitle}`,
-          createdAt: now.toISOString(),
-          localDate: localDate(now),
-        },
-        ...current.ledger,
-      ],
-      redemptions: current.redemptions.map((item) =>
-        item.id === redemptionId ? { ...item, status: 'cancelled', cancelledAt: now.toISOString() } : item,
-      ),
-    });
-    notify('兑换已取消，金币已退回');
+    const result = settleRedemption(stateRef.current, redemptionId, action);
+    commit(result.state);
+    notify(result.message);
+  }
+
+  function collectAchievement(achievementId: string) {
+    const result = claimAchievement(stateRef.current, achievementId);
+    commit(result.state);
+    notify(result.message);
   }
 
   function exportBackup() {
@@ -1119,10 +1182,15 @@ export default function LifeQuestApp() {
 
               <section className="reward-card">
                 <span className="ticket-mark" aria-hidden="true">✦</span>
-                <p className="eyebrow">想解锁的现实奖励</p>
-                <h2>{state.goals.reward}</h2>
-                <p>下一件奖励从 {state.shop.filter((item) => item.active).sort((a, b) => a.cost - b.cost)[0]?.cost ?? 0} 金币开始。</p>
-                <button onClick={() => setView('rewards')}>查看奖励商店 →</button>
+                <p className="eyebrow">下一份现实奖励</p>
+                <h2>{nextReward?.title ?? state.goals.reward}</h2>
+                {nextReward ? (
+                  <>
+                    <p>{totals.coins >= nextReward.cost ? '已经可以兑换，挑一个合适的时刻去领取。' : `还差 ${nextReward.cost - totals.coins} 金币 · ${rewardCategoryLabel[nextReward.category]}`}</p>
+                    <div className="reward-progress" role="progressbar" aria-label={`${nextReward.title} 兑换进度`} aria-valuemin={0} aria-valuemax={nextReward.cost} aria-valuenow={Math.min(totals.coins, nextReward.cost)}><i style={{ width: `${Math.min(100, Math.round((totals.coins / nextReward.cost) * 100))}%` }} /></div>
+                  </>
+                ) : <p>商店还没有奖励，先为未来的自己准备一份期待。</p>}
+                <button onClick={() => nextReward ? setView('rewards') : setEditingReward('new')}>{nextReward ? '查看奖励商店 →' : '添加第一份奖励 →'}</button>
               </section>
             </aside>
           </div>
@@ -1227,32 +1295,62 @@ export default function LifeQuestApp() {
               <div className="wallet-card"><span>当前余额</span><strong>◉ {totals.coins}</strong><p>完成任务和微冒险即可获得金币</p></div>
             </header>
 
+            <section className="reward-inbox">
+              <div>
+                <p className="eyebrow">成就奖励箱</p>
+                <h2>{readyAchievements.length ? `${readyAchievements.length} 份奖励等待领取` : '所有已解锁奖励都已领取'}</h2>
+                <p>{claimedAchievements} / {achievements.length} 项成就奖励已领取。先看见自己的路，再决定何时收下奖励。</p>
+              </div>
+              {readyAchievements.length ? (
+                <div className="inbox-rewards">
+                  {readyAchievements.slice(0, 3).map((achievement) => <button key={achievement.id} onClick={() => collectAchievement(achievement.id)}><span>{achievement.icon}</span><b>{achievement.title}</b><small>领取 +{achievement.xp} XP · +{achievement.coins} 金币</small></button>)}
+                  {readyAchievements.length > 3 && <button className="inbox-more" onClick={() => setView('journey')}>还有 {readyAchievements.length - 3} 项 →</button>}
+                </div>
+              ) : <button className="secondary-button" onClick={() => setView('journey')}>查看成就进度</button>}
+            </section>
+
             <section className="shop-section">
-              <div className="section-heading"><div><p className="eyebrow">奖励货架</p><h2>想为自己准备什么？</h2></div><button className="primary-button" onClick={() => setShowRewardEditor(true)}>＋ 添加奖励</button></div>
+              <div className="section-heading"><div><p className="eyebrow">奖励货架</p><h2>想为自己准备什么？</h2></div><button className="primary-button" onClick={() => setEditingReward('new')}>＋ 添加奖励</button></div>
+              <div className="shop-toolbar">
+                <div className="filter-pills" role="group" aria-label="奖励状态筛选">
+                  {([['active', '全部在架'], ['affordable', '可兑换'], ['locked', '积累中'], ['archived', '已归档']] as const).map(([value, label]) => <button key={value} aria-pressed={shopStatus === value} className={shopStatus === value ? 'active' : ''} onClick={() => setShopStatus(value)}>{label}</button>)}
+                </div>
+                <label><span>分类</span><select value={shopCategory} onChange={(event) => setShopCategory(event.target.value as 'all' | RewardCategory)}><option value="all">全部分类</option>{Object.entries(rewardCategoryLabel).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                <label><span>排序</span><select value={shopSort} onChange={(event) => setShopSort(event.target.value as typeof shopSort)}><option value="recommended">优先可兑换</option><option value="low">价格从低到高</option><option value="high">价格从高到低</option><option value="newest">最近添加</option></select></label>
+              </div>
               <div className="shop-grid">
-                {state.shop.filter((item) => item.active).map((item) => (
-                  <article className="shop-card" key={item.id} style={{ '--shop-accent': item.accent } as React.CSSProperties}>
-                    <span className="shop-symbol">✦</span><div><p className="eyebrow">现实奖励</p><h2>{item.title}</h2><p>{item.description}</p></div>
-                    <footer><strong>◉ {item.cost}</strong><button disabled={totals.coins < item.cost} onClick={() => redeem(item)}>{totals.coins >= item.cost ? '兑换' : `还差 ${item.cost - totals.coins}`}</button></footer>
-                    <button className="archive-reward" aria-label={`下架 ${item.title}`} onClick={() => { if (window.confirm('下架这个奖励吗？历史兑换会保留。')) commit({ ...stateRef.current, shop: stateRef.current.shop.map((entry) => entry.id === item.id ? { ...entry, active: false } : entry) }); }}>•••</button>
-                  </article>
-                ))}
+                {visibleShop.map((item) => {
+                  const affordable = totals.coins >= item.cost;
+                  const progress = Math.min(100, Math.round((totals.coins / item.cost) * 100));
+                  return (
+                    <article className={`shop-card ${item.active ? '' : 'archived'} ${affordable && item.active ? 'affordable' : ''}`} key={item.id} style={{ '--shop-accent': item.accent } as React.CSSProperties}>
+                      <div className="shop-card-top"><span className="shop-symbol">✦</span><span className="category-chip">{rewardCategoryLabel[item.category]}</span></div>
+                      <div><p className="eyebrow">{item.active ? affordable ? '现在可兑换' : '正在积累' : '已归档'}</p><h2>{item.title}</h2><p>{item.description || '为这份奖励写下一条具体的领取方式。'}</p></div>
+                      <div className="shop-cost-line"><span>◉ {Math.min(totals.coins, item.cost)} / {item.cost}</span><b>{item.active ? affordable ? '已经解锁' : `还差 ${item.cost - totals.coins}` : '不可兑换'}</b></div>
+                      <div className="shop-progress" role="progressbar" aria-label={`${item.title} 兑换进度`} aria-valuemin={0} aria-valuemax={item.cost} aria-valuenow={Math.min(totals.coins, item.cost)}><i style={{ width: `${progress}%` }} /></div>
+                      <footer><strong>◉ {item.cost}</strong>{item.active ? <button disabled={!affordable} onClick={() => redeem(item)}>{affordable ? '兑换奖励' : '继续积累'}</button> : <button onClick={() => toggleRewardActive(item)}>重新上架</button>}</footer>
+                      <button className="edit-reward" aria-label={`编辑奖励：${item.title}`} onClick={() => setEditingReward(item)}>编辑</button>
+                    </article>
+                  );
+                })}
+                {!visibleShop.length && <div className="empty-state shop-empty"><span>✦</span><h3>这个筛选下还没有奖励</h3><p>换一个筛选，或为未来的自己添加一份具体期待。</p></div>}
               </div>
             </section>
 
             <section className="coupon-section">
               <div className="section-heading"><div><p className="eyebrow">奖励背包</p><h2>已兑换的奖励券</h2></div><span>{state.redemptions.filter((item) => item.status === 'pending').length} 张待领取</span></div>
+              <div className="filter-pills coupon-filters" role="group" aria-label="奖励券状态筛选">{([['pending', '待领取'], ['used', '已领取'], ['cancelled', '已取消'], ['all', '全部']] as const).map(([value, label]) => <button key={value} aria-pressed={couponFilter === value} className={couponFilter === value ? 'active' : ''} onClick={() => setCouponFilter(value)}>{label} {value === 'all' ? state.redemptions.length : state.redemptions.filter((item) => item.status === value).length}</button>)}</div>
               <div className="coupon-list">
-                {state.redemptions.map((item) => (
+                {visibleCoupons.map((item) => (
                   <article className={`coupon-row ${item.status}`} key={item.id}>
                     <div className="coupon-punch" aria-hidden="true" />
                     <span className="ticket-mini">✦</span>
-                    <div><h3>{item.itemTitle}</h3><p>{item.status === 'pending' ? '等待在现实世界领取' : item.status === 'used' ? '已经领取' : '已取消并退款'} · {new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' }).format(new Date(item.createdAt))}</p></div>
+                    <div><h3>{item.itemTitle}</h3><p>{item.itemDescription || '没有附加领取说明'}</p><small>{item.status === 'pending' ? '等待在现实世界领取' : item.status === 'used' ? '已经领取' : '已取消并退款'} · {new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' }).format(new Date(item.usedAt ?? item.cancelledAt ?? item.createdAt))}</small></div>
                     <strong>◉ {item.cost}</strong>
-                    {item.status === 'pending' && <div className="coupon-actions"><button onClick={() => updateRedemption(item.id, 'use')}>标记已领取</button><button className="ghost-button" onClick={() => updateRedemption(item.id, 'cancel')}>取消</button></div>}
+                    {item.status === 'pending' && <div className="coupon-actions"><button onClick={() => { if (window.confirm(`确认已经领取“${item.itemTitle}”了吗？`)) updateRedemption(item.id, 'use'); }}>标记已领取</button><button className="ghost-button" onClick={() => { if (window.confirm(`取消兑换“${item.itemTitle}”并退回 ${item.cost} 金币吗？`)) updateRedemption(item.id, 'cancel'); }}>取消兑换</button></div>}
                   </article>
                 ))}
-                {!state.redemptions.length && <div className="empty-state"><span>✦</span><h3>背包里还没有奖励券</h3><p>慢慢积累，不必急着把每一枚金币花掉。</p></div>}
+                {!visibleCoupons.length && <div className="empty-state"><span>✦</span><h3>{state.redemptions.length ? '这个分类暂时为空' : '背包里还没有奖励券'}</h3><p>慢慢积累，不必急着把每一枚金币花掉。</p></div>}
               </div>
             </section>
           </div>
@@ -1265,26 +1363,73 @@ export default function LifeQuestApp() {
               <div className="journey-score"><span>累计经验</span><strong>{totals.xp}</strong><p>Lv.{level.level} · 连续 {streak(state.ledger)} 天</p></div>
             </header>
 
-            <section className="analytics-grid">
-              <article className="chart-card">
-                <div className="section-heading"><div><p className="eyebrow">最近 7 天</p><h2>经验足迹</h2></div><span>今天 +{dayXp(state.ledger, today)} XP</span></div>
-                <div className="bar-chart">
-                  {lastDays(7).map((day) => {
-                    const value = dayXp(state.ledger, day);
-                    const max = Math.max(50, ...lastDays(7).map((item) => dayXp(state.ledger, item)));
-                    return <div key={day} className={day === today ? 'today' : ''}><span>{value || ''}</span><i style={{ height: `${Math.max(5, (value / max) * 100)}%` }} /><b>{new Intl.DateTimeFormat('zh-CN', { weekday: 'short' }).format(new Date(`${day}T12:00:00`))}</b></div>;
+            <section className="growth-overview">
+              <div className="growth-kpis">
+                <article><span>本期有效 XP</span><strong>+{growth.earnedXp}</strong><small>{growth.xpDelta > 0 ? `比前一期多 ${growth.xpDelta}` : growth.xpDelta < 0 ? `比前一期少 ${Math.abs(growth.xpDelta)}` : '与前一期持平'}</small></article>
+                <article><span>完成行动</span><strong>{growth.actionCount}</strong><small>前一期 {growth.previousActionCount} 次</small></article>
+                <article><span>行动日</span><strong>{growth.activeDays}</strong><small>{growth.windowDays} 天窗口内</small></article>
+                <article><span>最佳一天</span><strong>{growth.bestDay?.totalXp ?? 0}</strong><small>{growth.bestDay ? new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(new Date(`${growth.bestDay.date}T12:00:00`)) : '还没有行动记录'}</small></article>
+              </div>
+
+              <article className="chart-card growth-card">
+                <div className="section-heading">
+                  <div><p className="eyebrow">有效成长归因</p><h2>{growthWindow} 天行动曲线</h2></div>
+                  <div className="window-switch" role="group" aria-label="成长曲线时间范围">{([7, 28] as const).map((value) => <button key={value} aria-pressed={growthWindow === value} className={growthWindow === value ? 'active' : ''} onClick={() => setGrowthWindow(value)}>近 {value} 天</button>)}</div>
+                </div>
+                <div className="growth-legend"><span><i className="task" />任务 XP</span><span><i className="adventure" />冒险 XP</span><span><i className="bonus" />成就奖励</span></div>
+                <div className={`growth-chart days-${growthWindow}`} role="list" tabIndex={0} aria-label={`近 ${growthWindow} 天每日成长明细`}>
+                  {growth.days.map((day, index) => {
+                    const height = growth.maxDayXp ? Math.round((day.totalXp / growth.maxDayXp) * 100) : 0;
+                    const showLabel = growthWindow === 7 || index % 7 === 0 || day.date === today;
+                    return (
+                      <div key={day.date} className={`growth-column ${day.date === today ? 'today' : ''}`} role="listitem" aria-label={`${day.date}：任务 ${day.taskXp} XP，冒险 ${day.adventureXp} XP，成就 ${day.bonusXp} XP`}>
+                        <span>{day.totalXp || ''}</span>
+                        <div className="growth-bar" style={{ height: `${height}%` }}>
+                          {day.bonusXp > 0 && <i className="bonus" style={{ flex: day.bonusXp }} />}
+                          {day.adventureXp > 0 && <i className="adventure" style={{ flex: day.adventureXp }} />}
+                          {day.taskXp > 0 && <i className="task" style={{ flex: day.taskXp }} />}
+                        </div>
+                        <b>{showLabel ? new Intl.DateTimeFormat('zh-CN', growthWindow === 7 ? { weekday: 'short' } : { month: 'numeric', day: 'numeric' }).format(new Date(`${day.date}T12:00:00`)) : ''}</b>
+                      </div>
+                    );
                   })}
                 </div>
+                {!growth.earnedXp && <p className="chart-empty-note">这段时间还没有有效行动；第一步出现后，曲线会从这里长出来。</p>}
               </article>
-              <article className="badge-card">
-                <p className="eyebrow">旅程徽章</p><h2>已经解锁</h2>
-                <div className="badge-grid">
-                  <div className={totals.xp >= 1 ? 'unlocked' : ''}><span>✦</span><b>第一步</b><small>获得经验</small></div>
-                  <div className={totalEscapes >= 3 ? 'unlocked' : ''}><span>↗</span><b>破沼泽</b><small>逃脱 3 次</small></div>
-                  <div className={streak(state.ledger) >= 3 ? 'unlocked' : ''}><span>🔥</span><b>小火苗</b><small>连续 3 天</small></div>
-                  <div className={state.redemptions.some((item) => item.status === 'used') ? 'unlocked' : ''}><span>◇</span><b>兑现者</b><small>领取奖励</small></div>
-                </div>
-              </article>
+
+              <div className="growth-detail-grid">
+                <article className="composition-card">
+                  <p className="eyebrow">行动构成</p><h2>能量去了哪里</h2>
+                  <div className="composition-bar" aria-label={`任务 ${growth.taskXp} XP，冒险 ${growth.adventureXp} XP`}>
+                    <i className="task" style={{ width: `${growthActionXp ? Math.round((growth.taskXp / growthActionXp) * 100) : 0}%` }} />
+                    <i className="adventure" style={{ width: `${growthActionXp ? Math.round((growth.adventureXp / growthActionXp) * 100) : 0}%` }} />
+                  </div>
+                  <div className="composition-stats"><span><i className="task" /><b>{growth.taskXp}</b> 任务 XP</span><span><i className="adventure" /><b>{growth.adventureXp}</b> 冒险 XP</span><span><i className="bonus" /><b>{growth.bonusXp}</b> 成就 XP</span></div>
+                </article>
+                <article className="cumulative-card">
+                  <p className="eyebrow">累计曲线</p><h2>一步一步成为现在</h2>
+                  <div className="cumulative-ridge" aria-label={`截至今天累计 ${growth.days.at(-1)?.cumulativeXp ?? totals.xp} XP`}>
+                    {growth.days.map((day) => <i key={day.date} title={`${day.date} · ${day.cumulativeXp} XP`} style={{ height: `${Math.max(2, Math.round((day.cumulativeXp / growthMaxCumulative) * 100))}%` }} />)}
+                  </div>
+                  <p>从 {growth.days[0]?.cumulativeXp ?? 0} XP 到 {growth.days.at(-1)?.cumulativeXp ?? totals.xp} XP。撤销的行动不会留下虚假成长。</p>
+                </article>
+              </div>
+            </section>
+
+            <section className="achievement-section">
+              <div className="section-heading"><div><p className="eyebrow">成就星图</p><h2>不是贴纸，是走过的证据</h2></div><span>{achievements.filter((achievement) => achievement.status !== 'locked').length} / {achievements.length} 已解锁 · {readyAchievements.length} 待领取</span></div>
+              <div className="achievement-grid">
+                {achievements.map((achievement) => (
+                  <article className={`achievement-card ${achievement.status} tier-${achievement.tier}`} key={achievement.id}>
+                    <div className="achievement-head"><span>{achievement.icon}</span><div><small>{achievement.tier === 'gold' ? '金阶' : achievement.tier === 'silver' ? '银阶' : '铜阶'} · {achievement.category === 'action' ? '行动' : achievement.category === 'adventure' ? '冒险' : achievement.category === 'learning' ? '学习' : achievement.category === 'reflection' ? '复盘' : '兑现'}</small><h3>{achievement.title}</h3></div></div>
+                    <p>{achievement.description}</p>
+                    <div className="achievement-progress-line"><span>{achievement.status === 'locked' ? `${Math.min(achievement.value, achievement.target)} / ${achievement.target}` : '已经解锁'}</span><b>+{achievement.xp} XP · +{achievement.coins} 金币</b></div>
+                    <div className="achievement-progress" role="progressbar" aria-label={`${achievement.title} 进度`} aria-valuemin={0} aria-valuemax={achievement.target} aria-valuenow={Math.min(achievement.value, achievement.target)}><i style={{ width: `${achievement.percent}%` }} /></div>
+                    {achievement.status === 'ready' && <button onClick={() => collectAchievement(achievement.id)}>领取成就奖励</button>}
+                    {achievement.status === 'claimed' && <span className="claimed-label">✓ 奖励已领取</span>}
+                  </article>
+                ))}
+              </div>
             </section>
 
             <section className="ledger-section">
@@ -1300,10 +1445,11 @@ export default function LifeQuestApp() {
 
       <input ref={importRef} hidden type="file" accept=".json,.html,application/json,text/html" onChange={importFile} />
       {editingTask && <TaskEditor task={editingTask === 'new' ? undefined : editingTask} structureLocked={editingTask !== 'new' && taskStructureLocked(editingTask, state.ledger)} onSave={saveTask} onArchive={editingTask === 'new' ? undefined : () => archiveTask(editingTask.id)} onClose={() => setEditingTask(null)} />}
-      {showRewardEditor && <RewardEditor onClose={() => setShowRewardEditor(false)} onSave={(item) => { commit({ ...stateRef.current, shop: [item, ...stateRef.current.shop] }); setShowRewardEditor(false); notify('奖励已上架'); }} />}
+      {editingReward && <RewardEditor item={editingReward === 'new' ? undefined : editingReward} onClose={() => setEditingReward(null)} onSave={saveReward} onArchive={editingReward === 'new' ? undefined : () => toggleRewardActive(editingReward)} />}
       {cardEditor && <CardEditor decks={state.decks} card={cardEditor.card} initialDeckId={cardEditor.initialDeckId} onClose={() => setCardEditor(null)} onSave={saveCard} />}
       {managingDeck && <DeckManager key={managingDeck.id} deck={managingDeck} cards={state.cards.filter((card) => card.deckId === managingDeck.id)} onClose={() => setManagingDeckId(null)} onSave={saveDeck} onExport={() => exportDeck(managingDeck)} onAddCard={() => { setManagingDeckId(null); setCardEditor({ initialDeckId: managingDeck.id }); }} onEditCard={(card) => { setManagingDeckId(null); setCardEditor({ card }); }} onDeleteCard={deleteCard} onDeleteDeck={() => deleteDeck(managingDeck)} />}
       {showSettings && <SettingsModal state={state} storageIssue={storageIssue} onUpdate={(patch) => commit({ ...stateRef.current, ...patch })} onExport={exportBackup} onExportRaw={exportRawData} onImport={() => importRef.current?.click()} onReset={resetAll} onClose={() => setShowSettings(false)} />}
+      {achievementNotice && <aside className="achievement-notice" role="status"><span>✦</span><div><b>新成就已解锁</b><p>{achievementNotice}</p></div><button aria-label="关闭成就提示" onClick={() => setAchievementNotice('')}>×</button></aside>}
       <div className={`toast ${toast ? 'show' : ''}`} role="status" aria-live="polite">{toast}</div>
     </main>
   );

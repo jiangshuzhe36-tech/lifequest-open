@@ -116,13 +116,13 @@ export function createDefaultState(now = new Date()): AppState {
     decks: BUILTIN_DECKS.map((deck) => ({ ...deck })),
     cards: BUILTIN_CARDS.map((item) => ({ ...item, tags: [...item.tags] })),
     adventureRuns: [],
+    achievementUnlocks: [],
     shop: [
-      { id: 'reward_drink', title: '喜欢的饮品', description: '认真喝完一杯喜欢的饮品，让休息本身成为休息。', cost: 30, accent: '#ffdc8a', active: true, createdAt: timestamp },
-      { id: 'reward_book', title: '一本新书', description: '选一本真正想读的书，不要求立刻读完。', cost: 80, accent: '#c8f3df', active: true, createdAt: timestamp },
-      { id: 'reward_trip', title: '半日小探索', description: '留半天去一个没走过的地方，收集真实世界的新鲜感。', cost: 160, accent: '#d9d2ff', active: true, createdAt: timestamp },
+      { id: 'reward_drink', title: '喜欢的饮品', description: '认真喝完一杯喜欢的饮品，让休息本身成为休息。', cost: 30, category: 'treat', accent: '#ffdc8a', active: true, createdAt: timestamp },
+      { id: 'reward_book', title: '一本新书', description: '选一本真正想读的书，不要求立刻读完。', cost: 80, category: 'growth', accent: '#c8f3df', active: true, createdAt: timestamp },
+      { id: 'reward_trip', title: '半日小探索', description: '留半天去一个没走过的地方，收集真实世界的新鲜感。', cost: 160, category: 'experience', accent: '#d9d2ff', active: true, createdAt: timestamp },
     ],
     redemptions: [],
     journals: [],
   };
 }
-

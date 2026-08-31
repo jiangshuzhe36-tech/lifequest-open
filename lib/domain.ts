@@ -3,6 +3,7 @@ import type {
   AdventureContext,
   AdventureRun,
   AppState,
+  AchievementTier,
   Balance,
   Energy,
   LedgerEntry,
@@ -10,6 +11,66 @@ import type {
   LevelProgress,
   Task,
 } from './types';
+
+export interface AchievementDefinition {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  category: 'action' | 'adventure' | 'learning' | 'reflection' | 'reward';
+  tier: AchievementTier;
+  target: number;
+  xp: number;
+  coins: number;
+  progress: (state: AppState, reference: string) => number;
+}
+
+function activeActionRewards(ledger: LedgerEntry[], reference?: string) {
+  const reversed = validReversedRewardIds(ledger);
+  return ledger.filter(
+    (entry) =>
+      ['task_reward', 'adventure_reward'].includes(entry.kind) &&
+      entry.xpDelta > 0 &&
+      (!reference || entry.localDate <= reference) &&
+      !reversed.has(entry.id),
+  );
+}
+
+function meaningfulJournalCount(state: AppState, reference: string) {
+  return state.journals.filter((entry) =>
+    entry.localDate <= reference &&
+    [entry.title, entry.note, entry.tomorrowSeed].some((value) => value.trim().length > 0),
+  ).length;
+}
+
+function activeCompletedRuns(state: AppState, reference?: string) {
+  const rewardedRunIds = new Set(
+    activeActionRewards(state.ledger, reference)
+      .filter((entry) => entry.kind === 'adventure_reward' && entry.sourceKey.startsWith('adventure:'))
+      .map((entry) => entry.sourceKey.slice('adventure:'.length)),
+  );
+  return state.adventureRuns.filter((run) => run.status === 'completed' && rewardedRunIds.has(run.id));
+}
+
+function currentMasteryCount(state: AppState, reference: string) {
+  return [...learningProgressMap(activeCompletedRuns(state, reference), reference).values()]
+    .filter((progress) => progress.rating === 'mastered').length;
+}
+
+export const ACHIEVEMENTS: AchievementDefinition[] = [
+  { id: 'first_action', title: '第一束火花', description: '完成第 1 次任务或微冒险', icon: '✦', category: 'action', tier: 'bronze', target: 1, xp: 15, coins: 3, progress: (state, reference) => activeActionRewards(state.ledger, reference).length },
+  { id: 'actions_10', title: '渐入佳境', description: '累计完成 10 次行动', icon: '↗', category: 'action', tier: 'silver', target: 10, xp: 40, coins: 8, progress: (state, reference) => activeActionRewards(state.ledger, reference).length },
+  { id: 'actions_50', title: '行动者之路', description: '累计完成 50 次行动', icon: '◆', category: 'action', tier: 'gold', target: 50, xp: 100, coins: 20, progress: (state, reference) => activeActionRewards(state.ledger, reference).length },
+  { id: 'active_days_14', title: '留下足迹', description: '在 14 个不同日期完成行动', icon: '◷', category: 'action', tier: 'silver', target: 14, xp: 60, coins: 12, progress: (state, reference) => new Set(activeActionRewards(state.ledger).filter((entry) => entry.localDate <= reference).map((entry) => entry.localDate)).size },
+  { id: 'adventures_5', title: '现实侦察员', description: '完成 5 次微冒险', icon: '◇', category: 'adventure', tier: 'bronze', target: 5, xp: 20, coins: 4, progress: (state, reference) => activeCompletedRuns(state, reference).length },
+  { id: 'adventures_25', title: '世界开拓者', description: '完成 25 次微冒险', icon: '⬡', category: 'adventure', tier: 'gold', target: 25, xp: 75, coins: 15, progress: (state, reference) => activeCompletedRuns(state, reference).length },
+  { id: 'escapes_5', title: '破沼泽', description: '完成 5 次离屏逃脱', icon: '↯', category: 'adventure', tier: 'bronze', target: 5, xp: 25, coins: 5, progress: (state, reference) => activeCompletedRuns(state, reference).filter((run) => run.mode === 'escape').length },
+  { id: 'escapes_20', title: '注意力守门人', description: '完成 20 次离屏逃脱', icon: '◎', category: 'adventure', tier: 'silver', target: 20, xp: 70, coins: 14, progress: (state, reference) => activeCompletedRuns(state, reference).filter((run) => run.mode === 'escape').length },
+  { id: 'reviews_5', title: '学习有回声', description: '完成并评价 5 次学习卡', icon: '▤', category: 'learning', tier: 'bronze', target: 5, xp: 25, coins: 5, progress: (state, reference) => activeCompletedRuns(state, reference).filter((run) => run.mode === 'learn' && run.learningRating).length },
+  { id: 'mastery_10', title: '知识星图', description: '让 10 张学习卡达到掌握', icon: '✺', category: 'learning', tier: 'gold', target: 10, xp: 90, coins: 18, progress: (state, reference) => currentMasteryCount(state, reference) },
+  { id: 'journals_7', title: '给明天留灯', description: '写下 7 天有内容的复盘', icon: '☰', category: 'reflection', tier: 'silver', target: 7, xp: 35, coins: 7, progress: (state, reference) => meaningfulJournalCount(state, reference) },
+  { id: 'rewards_used_3', title: '把奖励带回现实', description: '实际领取 3 份奖励', icon: '⌁', category: 'reward', tier: 'bronze', target: 3, xp: 30, coins: 6, progress: (state, reference) => state.redemptions.filter((entry) => entry.status === 'used' && entry.usedAt && localDate(entry.usedAt) <= reference).length },
+];
 
 export const clampInt = (value: unknown, min: number, max: number, fallback = min) => {
   const number = Number(value);
@@ -141,6 +202,185 @@ export function levelProgress(totalXp: number): LevelProgress {
   };
 }
 
+export interface AchievementView extends AchievementDefinition {
+  value: number;
+  percent: number;
+  unlockedAt?: string;
+  claimedAt?: string;
+  status: 'locked' | 'ready' | 'claimed';
+}
+
+export function achievementViews(state: AppState, reference = localDate()): AchievementView[] {
+  const unlocks = new Map(state.achievementUnlocks.map((entry) => [entry.achievementId, entry]));
+  return ACHIEVEMENTS.map((achievement) => {
+    const unlock = unlocks.get(achievement.id);
+    const rawValue = Math.max(0, Math.floor(achievement.progress(state, reference)));
+    const value = unlock ? Math.max(achievement.target, rawValue) : rawValue;
+    return {
+      ...achievement,
+      xp: unlock?.rewardXp ?? achievement.xp,
+      coins: unlock?.rewardCoins ?? achievement.coins,
+      value,
+      percent: Math.min(100, Math.round((value / achievement.target) * 100)),
+      ...(unlock?.unlockedAt ? { unlockedAt: unlock.unlockedAt } : {}),
+      ...(unlock?.claimedAt ? { claimedAt: unlock.claimedAt } : {}),
+      status: unlock?.claimedAt ? 'claimed' : unlock ? 'ready' : 'locked',
+    };
+  });
+}
+
+export function syncAchievements(input: AppState, now = new Date()) {
+  const existing = new Set(input.achievementUnlocks.map((entry) => entry.achievementId));
+  const unlocked = achievementViews(input, localDate(now))
+    .filter((achievement) => !existing.has(achievement.id) && achievement.value >= achievement.target);
+  if (!unlocked.length) return { state: input, unlocked };
+  const unlockedAt = now.toISOString();
+  return {
+    state: {
+      ...input,
+      updatedAt: revisionAt(input, now),
+      achievementUnlocks: [
+        ...unlocked.map((achievement) => ({
+          achievementId: achievement.id,
+          unlockedAt,
+          rewardXp: achievement.xp,
+          rewardCoins: achievement.coins,
+        })),
+        ...input.achievementUnlocks,
+      ],
+    },
+    unlocked,
+  };
+}
+
+export function claimAchievement(input: AppState, achievementId: string, now = new Date()): Transition {
+  const achievement = ACHIEVEMENTS.find((entry) => entry.id === achievementId);
+  const unlock = input.achievementUnlocks.find((entry) => entry.achievementId === achievementId);
+  if (!achievement || !unlock) {
+    return { state: input, message: '这个成就还没有解锁', error: 'locked' };
+  }
+  if (unlock.claimedAt || input.ledger.some((entry) => entry.kind === 'achievement_reward' && entry.sourceKey === `achievement:${achievementId}`)) {
+    return { state: input, message: '这个成就奖励已经领取过了', error: 'settled' };
+  }
+  const claimedAt = notBefore(now, unlock.unlockedAt);
+  return {
+    state: {
+      ...input,
+      updatedAt: revisionAt(input, claimedAt),
+      achievementUnlocks: input.achievementUnlocks.map((entry) =>
+        entry.achievementId === achievementId ? { ...entry, claimedAt: claimedAt.toISOString() } : entry,
+      ),
+      ledger: [
+        ledgerEntry(
+          `achievement:${achievementId}`,
+          'achievement_reward',
+          unlock.rewardXp,
+          unlock.rewardCoins,
+          `领取成就：${achievement.title}`,
+          claimedAt,
+        ),
+        ...input.ledger,
+      ],
+    },
+    message: `成就奖励：+${unlock.rewardXp} XP，+${unlock.rewardCoins} 金币`,
+  };
+}
+
+export function redeemShopItem(input: AppState, itemId: string, now = new Date()): Transition {
+  const item = input.shop.find((entry) => entry.id === itemId);
+  if (!item || !item.active) {
+    return { state: input, message: '这个奖励已下架或不存在', error: 'unavailable' };
+  }
+  const wallet = balance(input.ledger);
+  if (wallet.coins < item.cost) {
+    return { state: input, message: `还差 ${item.cost - wallet.coins} 金币`, error: 'insufficient_coins' };
+  }
+  const redeemedAt = notBefore(now, ...input.ledger.map((entry) => entry.createdAt));
+  const redemptionId = id('redemption');
+  return {
+    state: {
+      ...input,
+      updatedAt: revisionAt(input, redeemedAt),
+      ledger: [
+        ledgerEntry(
+          `redemption:${redemptionId}`,
+          'redemption',
+          0,
+          -item.cost,
+          `兑换奖励：${item.title}`,
+          redeemedAt,
+        ),
+        ...input.ledger,
+      ],
+      redemptions: [
+        {
+          id: redemptionId,
+          itemId: item.id,
+          itemTitle: item.title,
+          itemDescription: item.description,
+          cost: item.cost,
+          status: 'pending',
+          createdAt: redeemedAt.toISOString(),
+        },
+        ...input.redemptions,
+      ],
+    },
+    message: `已兑换“${item.title}”，记得真的去领取`,
+  };
+}
+
+export function settleRedemption(
+  input: AppState,
+  redemptionId: string,
+  action: 'use' | 'cancel',
+  now = new Date(),
+): Transition {
+  const redemption = input.redemptions.find((entry) => entry.id === redemptionId);
+  if (!redemption || redemption.status !== 'pending') {
+    return { state: input, message: '这张奖励券已经结算过了', error: 'settled' };
+  }
+  const spend = input.ledger.find(
+    (entry) => entry.kind === 'redemption' && entry.sourceKey === `redemption:${redemptionId}`,
+  );
+  if (!spend) return { state: input, message: '兑换扣款记录缺失，未进行结算', error: 'missing_spend' };
+  const settledAt = notBefore(now, redemption.createdAt, spend.createdAt);
+  if (action === 'use') {
+    return {
+      state: {
+        ...input,
+        updatedAt: revisionAt(input, settledAt),
+        redemptions: input.redemptions.map((entry) =>
+          entry.id === redemptionId ? { ...entry, status: 'used' as const, usedAt: settledAt.toISOString() } : entry,
+        ),
+      },
+      message: '已标记为领取，愿这份奖励让生活更丰盈',
+    };
+  }
+  return {
+    state: {
+      ...input,
+      updatedAt: revisionAt(input, settledAt),
+      ledger: [
+        ledgerEntry(
+          `refund:${redemptionId}`,
+          'refund',
+          0,
+          redemption.cost,
+          `取消兑换：${redemption.itemTitle}`,
+          settledAt,
+        ),
+        ...input.ledger,
+      ],
+      redemptions: input.redemptions.map((entry) =>
+        entry.id === redemptionId
+          ? { ...entry, status: 'cancelled' as const, cancelledAt: settledAt.toISOString() }
+          : entry,
+      ),
+    },
+    message: '兑换已取消，金币已退回',
+  };
+}
+
 function ledgerEntry(
   sourceKey: string,
   kind: LedgerEntry['kind'],
@@ -173,11 +413,17 @@ function notBefore(now: Date, ...timestamps: Array<string | undefined>) {
   return new Date(Math.max(now.getTime(), floor));
 }
 
+function revisionAt(input: AppState, occurredAt: Date) {
+  const previous = Date.parse(input.updatedAt);
+  return new Date(Math.max(occurredAt.getTime(), Number.isFinite(previous) ? previous : 0)).toISOString();
+}
+
 export function toggleTask(input: AppState, taskId: string, now = new Date()): Transition {
   const task = input.tasks.find((item) => item.id === taskId);
   if (!task) return { state: input, message: '没有找到这个任务', error: 'missing' };
 
-  const day = localDate(now);
+  const actedAt = now;
+  const day = localDate(actedAt);
   const wasComplete = taskComplete(task, day);
   if (wasComplete) return undoTaskProgress(input, taskId, now);
 
@@ -186,19 +432,19 @@ export function toggleTask(input: AppState, taskId: string, now = new Date()): T
   const nextTask = tasks.find((item) => item.id === taskId)!;
   const ledger = [...input.ledger];
 
-  nextTask.checkIns.push(now.toISOString());
+  nextTask.checkIns.push(actedAt.toISOString());
   const progress = taskProgress(nextTask, day);
   if (progress >= nextTask.target && !sourceActive(ledger, key)) {
     ledger.unshift(
-      ledgerEntry(key, 'task_reward', nextTask.xp, nextTask.coins, `完成任务：${nextTask.title}`, now),
+      ledgerEntry(key, 'task_reward', nextTask.xp, nextTask.coins, `完成任务：${nextTask.title}`, actedAt),
     );
     return {
-      state: { ...input, tasks, ledger, updatedAt: now.toISOString() },
+      state: { ...input, tasks, ledger, updatedAt: revisionAt(input, actedAt) },
       message: `任务完成：+${nextTask.xp} XP，+${nextTask.coins} 金币`,
     };
   }
   return {
-    state: { ...input, tasks, updatedAt: now.toISOString() },
+    state: { ...input, tasks, updatedAt: revisionAt(input, actedAt) },
     message: `进度 ${progress} / ${nextTask.target}`,
   };
 }
@@ -207,7 +453,8 @@ export function undoTaskProgress(input: AppState, taskId: string, now = new Date
   const task = input.tasks.find((item) => item.id === taskId);
   if (!task) return { state: input, message: '没有找到这个任务', error: 'missing' };
 
-  const day = localDate(now);
+  const actedAt = now;
+  const day = localDate(actedAt);
   if (taskProgress(task, day) <= 0) {
     return { state: input, message: '当前周期还没有可撤销的进度', error: 'no_progress' };
   }
@@ -236,7 +483,9 @@ export function undoTaskProgress(input: AppState, taskId: string, now = new Date
       !reversedRewardIds.has(entry.id),
   );
   const shouldReverseReward = Boolean(reward && !taskComplete(nextTask, day));
-  const settledAt = shouldReverseReward && reward ? notBefore(now, reward.createdAt) : now;
+  const settledAt = shouldReverseReward && reward
+    ? notBefore(actedAt, reward.createdAt, ...ledger.map((entry) => entry.createdAt))
+    : actedAt;
   if (shouldReverseReward && reward && balance(ledger).coins < reward.coinDelta) {
     return {
       state: input,
@@ -260,7 +509,7 @@ export function undoTaskProgress(input: AppState, taskId: string, now = new Date
   }
 
   return {
-    state: { ...input, tasks, ledger, updatedAt: settledAt.toISOString() },
+    state: { ...input, tasks, ledger, updatedAt: revisionAt(input, settledAt) },
     message: shouldReverseReward ? '已撤销一次进度与对应奖励' : '已撤销一次进度',
   };
 }
@@ -290,21 +539,24 @@ export function completeAdventure(input: AppState, runId: string, now = new Date
     ...input.ledger,
   ];
   return {
-    state: { ...input, adventureRuns, ledger, updatedAt: settledAt.toISOString() },
+    state: { ...input, adventureRuns, ledger, updatedAt: revisionAt(input, settledAt) },
     message: `微冒险完成：+${run.card.xp} XP，+${run.card.coins} 金币`,
   };
 }
 
 export function skipAdventure(input: AppState, runId: string, now = new Date()): Transition {
   const run = input.adventureRuns.find((item) => item.id === runId);
-  const settledAt = notBefore(now, run?.startedAt);
+  if (!run || run.status !== 'drawn') {
+    return { state: input, message: '这张卡已经结算过了', error: 'settled' };
+  }
+  const settledAt = notBefore(now, run.startedAt);
   const adventureRuns = input.adventureRuns.map((item) =>
     item.id === runId && item.status === 'drawn'
       ? { ...item, status: 'skipped' as const, skippedAt: settledAt.toISOString() }
       : item,
   );
   return {
-    state: { ...input, adventureRuns, updatedAt: settledAt.toISOString() },
+    state: { ...input, adventureRuns, updatedAt: revisionAt(input, settledAt) },
     message: '已跳过，没有惩罚。换一张更适合此刻的卡吧。',
   };
 }
@@ -398,7 +650,7 @@ export function rateLearningRun(
   );
 
   return {
-    state: { ...input, adventureRuns, updatedAt: reviewedAt.toISOString() },
+    state: { ...input, adventureRuns, updatedAt: revisionAt(input, reviewedAt) },
     message: `${learningRatingLabel(rating)} · 已安排 ${intervalDays} 天后复习`,
   };
 }
@@ -539,8 +791,126 @@ export function lastDays(count: number, reference = localDate()) {
 }
 
 export function dayXp(ledger: LedgerEntry[], day: string) {
-  const total = ledger
+  return activeActionRewards(ledger)
     .filter((entry) => entry.localDate === day)
-    .reduce((sum, entry) => sum + entry.xpDelta, 0);
-  return Math.max(0, total);
+    .reduce((sum, entry) => sum + entry.xpDelta, 0) +
+    ledger
+      .filter((entry) => entry.kind === 'achievement_reward' && entry.localDate === day)
+      .reduce((sum, entry) => sum + entry.xpDelta, 0);
+}
+
+export interface GrowthDay {
+  date: string;
+  taskXp: number;
+  adventureXp: number;
+  bonusXp: number;
+  totalXp: number;
+  actions: number;
+  cumulativeXp: number;
+}
+
+export interface GrowthSnapshot {
+  days: GrowthDay[];
+  windowDays: number;
+  earnedXp: number;
+  previousXp: number;
+  xpDelta: number;
+  actionCount: number;
+  previousActionCount: number;
+  activeDays: number;
+  taskXp: number;
+  adventureXp: number;
+  bonusXp: number;
+  maxDayXp: number;
+  bestDay?: GrowthDay;
+}
+
+function lastingRewardsByDate(state: AppState) {
+  return activeActionRewards(state.ledger);
+}
+
+function periodGrowth(state: AppState, dates: string[]) {
+  const dateSet = new Set(dates);
+  const rewards = lastingRewardsByDate(state).filter((entry) => dateSet.has(entry.localDate));
+  const bonuses = state.ledger.filter(
+    (entry) => entry.kind === 'achievement_reward' && entry.xpDelta > 0 && dateSet.has(entry.localDate),
+  );
+  return {
+    xp: rewards.reduce((sum, entry) => sum + entry.xpDelta, 0) + bonuses.reduce((sum, entry) => sum + entry.xpDelta, 0),
+    actions: rewards.length,
+  };
+}
+
+export function growthSnapshot(state: AppState, windowDays = 28, reference = localDate()): GrowthSnapshot {
+  const safeWindow = clampInt(windowDays, 1, 90, 28);
+  const dates = lastDays(safeWindow, reference);
+  const previousEnd = parseLocalDate(dates[0]);
+  previousEnd.setDate(previousEnd.getDate() - 1);
+  const previousDates = lastDays(safeWindow, localDate(previousEnd));
+  const reversed = validReversedRewardIds(state.ledger);
+  const lastingRewards = state.ledger.filter(
+    (entry) =>
+      ['task_reward', 'adventure_reward'].includes(entry.kind) &&
+      entry.xpDelta > 0 &&
+      !reversed.has(entry.id),
+  );
+  const byDate = new Map<string, LedgerEntry[]>();
+  for (const entry of state.ledger) {
+    byDate.set(entry.localDate, [...(byDate.get(entry.localDate) ?? []), entry]);
+  }
+  const lastingByDate = new Map<string, LedgerEntry[]>();
+  for (const entry of lastingRewards) {
+    lastingByDate.set(entry.localDate, [...(lastingByDate.get(entry.localDate) ?? []), entry]);
+  }
+
+  const lastingEntries = [
+    ...lastingRewards,
+    ...state.ledger.filter((entry) => entry.kind === 'achievement_reward' && entry.xpDelta > 0),
+  ];
+  let rawCumulativeXp =
+    state.ledger
+      .filter((entry) => entry.kind === 'legacy' && entry.localDate <= reference)
+      .reduce((sum, entry) => sum + entry.xpDelta, 0) +
+    lastingEntries
+      .filter((entry) => entry.localDate < dates[0])
+      .reduce((sum, entry) => sum + entry.xpDelta, 0);
+  const days = dates.map((date) => {
+    const entries = byDate.get(date) ?? [];
+    const lasting = lastingByDate.get(date) ?? [];
+    const taskXp = lasting.filter((entry) => entry.kind === 'task_reward').reduce((sum, entry) => sum + entry.xpDelta, 0);
+    const adventureXp = lasting.filter((entry) => entry.kind === 'adventure_reward').reduce((sum, entry) => sum + entry.xpDelta, 0);
+    const bonusXp = entries.filter((entry) => entry.kind === 'achievement_reward' && entry.xpDelta > 0).reduce((sum, entry) => sum + entry.xpDelta, 0);
+    rawCumulativeXp += taskXp + adventureXp + bonusXp;
+    return {
+      date,
+      taskXp,
+      adventureXp,
+      bonusXp,
+      totalXp: taskXp + adventureXp + bonusXp,
+      actions: lasting.length,
+      cumulativeXp: Math.max(0, rawCumulativeXp),
+    };
+  });
+  const previous = periodGrowth(state, previousDates);
+  const taskXp = days.reduce((sum, day) => sum + day.taskXp, 0);
+  const adventureXp = days.reduce((sum, day) => sum + day.adventureXp, 0);
+  const bonusXp = days.reduce((sum, day) => sum + day.bonusXp, 0);
+  const earnedXp = taskXp + adventureXp + bonusXp;
+  const actionCount = days.reduce((sum, day) => sum + day.actions, 0);
+  const bestDay = [...days].sort((left, right) => right.totalXp - left.totalXp)[0];
+  return {
+    days,
+    windowDays: safeWindow,
+    earnedXp,
+    previousXp: previous.xp,
+    xpDelta: earnedXp - previous.xp,
+    actionCount,
+    previousActionCount: previous.actions,
+    activeDays: days.filter((day) => day.actions > 0).length,
+    taskXp,
+    adventureXp,
+    bonusXp,
+    maxDayXp: Math.max(0, ...days.map((day) => day.totalXp)),
+    bestDay: bestDay?.totalXp ? bestDay : undefined,
+  };
 }
