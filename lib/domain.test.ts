@@ -4,12 +4,14 @@ import {
   balance,
   completeAdventure,
   createRun,
+  dayXp,
   levelProgress,
   localDate,
   matchAdventure,
   streak,
   taskComplete,
   taskProgress,
+  taskStructureLocked,
   toggleTask,
 } from './domain';
 
@@ -81,6 +83,19 @@ describe('task ledger', () => {
     expect(balance(result.state.ledger).coins).toBe(0);
     expect(taskComplete(result.state.tasks.find((task) => task.id === 'task_main_seed')!, '2026-08-30')).toBe(true);
   });
+
+  it('locks cadence and target after a task has action or ledger history', () => {
+    const state = createDefaultState(new Date(2026, 7, 30, 9, 0));
+    const task = state.tasks.find((item) => item.id === 'task_main_seed')!;
+    expect(taskStructureLocked(task, state.ledger)).toBe(false);
+
+    const completed = toggleTask(state, task.id, new Date(2026, 7, 30, 9, 1)).state;
+    expect(taskStructureLocked(completed.tasks.find((item) => item.id === task.id)!, completed.ledger)).toBe(true);
+
+    const undone = toggleTask(completed, task.id, new Date(2026, 7, 30, 9, 2)).state;
+    expect(undone.tasks.find((item) => item.id === task.id)!.checkIns).toHaveLength(0);
+    expect(taskStructureLocked(undone.tasks.find((item) => item.id === task.id)!, undone.ledger)).toBe(true);
+  });
 });
 
 describe('micro adventures', () => {
@@ -108,6 +123,28 @@ describe('micro adventures', () => {
     expect(second.error).toBe('settled');
     expect(balance(second.state.ledger)).toEqual({ xp: card.xp, coins: card.coins });
   });
+
+  it('keeps the escape deck out of learning mode', () => {
+    const state = createDefaultState(new Date(2026, 7, 30, 8, 0));
+    const result = matchAdventure(state, {
+      minutes: 15,
+      energy: 'any',
+      context: 'any',
+      deckId: 'all',
+      mode: 'learn',
+    });
+    expect(result).not.toBeNull();
+    expect(result!.card.deckId).not.toBe('deck_escape');
+
+    state.decks = state.decks.map((deck) => ({ ...deck, enabled: deck.id === 'deck_escape' }));
+    expect(matchAdventure(state, {
+      minutes: 15,
+      energy: 'any',
+      context: 'any',
+      deckId: 'all',
+      mode: 'learn',
+    })).toBeNull();
+  });
 });
 
 describe('streaks', () => {
@@ -119,5 +156,23 @@ describe('streaks', () => {
     ];
     expect(streak(state.ledger, '2026-08-30')).toBe(2);
   });
-});
 
+  it('does not count a reward that has been reversed', () => {
+    const ledger = [
+      { id: 'reverse-a', sourceKey: 'task:a', kind: 'reversal' as const, xpDelta: -10, coinDelta: -1, note: '撤销', createdAt: '2026-08-29T09:00:00.000Z', localDate: '2026-08-29', reversesId: 'reward-a' },
+      { id: 'reward-a', sourceKey: 'task:a', kind: 'task_reward' as const, xpDelta: 10, coinDelta: 1, note: '完成', createdAt: '2026-08-29T08:00:00.000Z', localDate: '2026-08-29' },
+      { id: 'reward-b', sourceKey: 'task:b', kind: 'task_reward' as const, xpDelta: 10, coinDelta: 1, note: '完成', createdAt: '2026-08-28T08:00:00.000Z', localDate: '2026-08-28' },
+      { id: 'reward-c', sourceKey: 'task:c', kind: 'task_reward' as const, xpDelta: 10, coinDelta: 1, note: '完成', createdAt: '2026-08-30T08:00:00.000Z', localDate: '2026-08-30' },
+    ];
+    expect(streak(ledger, '2026-08-30')).toBe(1);
+  });
+
+  it('calculates daily XP independently of newest-first ledger ordering', () => {
+    const ledger = [
+      { id: 'reverse-a', sourceKey: 'task:a', kind: 'reversal' as const, xpDelta: -50, coinDelta: -5, note: '撤销', createdAt: '2026-08-30T09:01:00.000Z', localDate: '2026-08-30', reversesId: 'reward-a' },
+      { id: 'reward-a', sourceKey: 'task:a', kind: 'task_reward' as const, xpDelta: 50, coinDelta: 5, note: '完成', createdAt: '2026-08-30T09:00:00.000Z', localDate: '2026-08-30' },
+    ];
+    expect(dayXp(ledger, '2026-08-30')).toBe(0);
+    expect(dayXp([...ledger].reverse(), '2026-08-30')).toBe(0);
+  });
+});

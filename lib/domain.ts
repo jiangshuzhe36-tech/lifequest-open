@@ -71,6 +71,13 @@ export function taskComplete(task: Task, reference = localDate()) {
   return taskProgress(task, reference) >= task.target;
 }
 
+export function taskStructureLocked(task: Task, ledger: LedgerEntry[]) {
+  return (
+    task.checkIns.length > 0 ||
+    ledger.some((entry) => entry.sourceKey.startsWith(`task:${task.id}:`))
+  );
+}
+
 export function sourceActive(ledger: LedgerEntry[], sourceKey: string) {
   return ledger
     .filter((entry) => entry.sourceKey === sourceKey)
@@ -275,7 +282,8 @@ export function matchAdventure(state: AppState, options: MatchOptions) {
       enabledDecks.has(card.deckId) &&
       card.minutes <= options.minutes &&
       (options.deckId === 'all' || card.deckId === options.deckId) &&
-      (options.mode !== 'escape' || card.noPhone),
+      (options.mode !== 'escape' || card.noPhone) &&
+      (options.mode !== 'learn' || card.deckId !== 'deck_escape'),
   );
 
   if (!candidates.length) {
@@ -283,7 +291,8 @@ export function matchAdventure(state: AppState, options: MatchOptions) {
       (card) =>
         enabledDecks.has(card.deckId) &&
         (options.deckId === 'all' || card.deckId === options.deckId) &&
-        (options.mode !== 'escape' || card.noPhone),
+        (options.mode !== 'escape' || card.noPhone) &&
+        (options.mode !== 'learn' || card.deckId !== 'deck_escape'),
     );
   }
 
@@ -322,9 +331,19 @@ export function createRun(card: AdventureCard, reason: string, mode: AdventureRu
 }
 
 export function streak(ledger: LedgerEntry[], reference = localDate()) {
+  const reversedRewardIds = new Set(
+    ledger
+      .filter((entry) => entry.kind === 'reversal' && entry.reversesId)
+      .map((entry) => entry.reversesId!),
+  );
   const activeDays = new Set(
     ledger
-      .filter((entry) => entry.xpDelta > 0 && ['task_reward', 'adventure_reward'].includes(entry.kind))
+      .filter(
+        (entry) =>
+          entry.xpDelta > 0 &&
+          ['task_reward', 'adventure_reward'].includes(entry.kind) &&
+          !reversedRewardIds.has(entry.id),
+      )
       .map((entry) => entry.localDate),
   );
   const cursor = parseLocalDate(reference);
@@ -347,7 +366,8 @@ export function lastDays(count: number, reference = localDate()) {
 }
 
 export function dayXp(ledger: LedgerEntry[], day: string) {
-  return ledger
+  const total = ledger
     .filter((entry) => entry.localDate === day)
-    .reduce((sum, entry) => Math.max(0, sum + entry.xpDelta), 0);
+    .reduce((sum, entry) => sum + entry.xpDelta, 0);
+  return Math.max(0, total);
 }

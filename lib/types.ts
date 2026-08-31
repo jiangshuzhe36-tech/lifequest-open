@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 export const SCHEMA_VERSION = 1;
 
 export type ViewKey = 'today' | 'adventure' | 'rewards' | 'journey';
@@ -144,4 +144,3 @@ export interface LevelProgress {
   needed: number;
   percent: number;
 }
-

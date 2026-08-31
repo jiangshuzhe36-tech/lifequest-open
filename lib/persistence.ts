@@ -1,5 +1,5 @@
 import { createDefaultState } from './defaults';
-import { clampInt, id, localDate } from './domain';
+import { clampInt, id, localDate, parseLocalDate } from './domain';
 import {
   APP_VERSION,
   SCHEMA_VERSION,
@@ -217,14 +217,29 @@ export function normalizeState(raw: unknown, now = new Date()): AppState {
   };
 }
 
-export function loadState() {
-  if (typeof window === 'undefined') return createDefaultState();
+export type LoadStateResult =
+  | { status: 'empty' | 'ok'; state: AppState }
+  | { status: 'blocked'; state: AppState; raw: string; error: string };
+
+export function loadStateResult(): LoadStateResult {
+  if (typeof window === 'undefined') return { status: 'empty', state: createDefaultState() };
+  let raw = '';
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? normalizeState(JSON.parse(raw)) : createDefaultState();
-  } catch {
-    return createDefaultState();
+    raw = window.localStorage.getItem(STORAGE_KEY) ?? '';
+    if (!raw) return { status: 'empty', state: createDefaultState() };
+    return { status: 'ok', state: normalizeState(JSON.parse(raw)) };
+  } catch (error) {
+    return {
+      status: 'blocked',
+      state: createDefaultState(),
+      raw,
+      error: error instanceof Error ? error.message : '本机数据无法读取。',
+    };
   }
+}
+
+export function loadState() {
+  return loadStateResult().state;
 }
 
 export function saveState(state: AppState) {
@@ -288,11 +303,12 @@ function legacyDeck(raw: Record<string, unknown>, now: Date) {
   return { deck, cards, importedAt: now.toISOString() };
 }
 
-function migrateLegacyState(raw: Record<string, unknown>, now = new Date()) {
+export function migrateLegacyState(raw: Record<string, unknown>, now = new Date()) {
   const state = createDefaultState(now);
   const goals = (raw.goals ?? {}) as Record<string, unknown>;
   const boss = (raw.boss ?? {}) as Record<string, unknown>;
   const stamp = now.toISOString();
+  const legacyDate = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date)) ? String(raw.date) : localDate(now);
   state.profile.name = text(raw.characterName, state.profile.name, 60);
   state.goals = {
     main: text(goals.main, state.goals.main, 240),
@@ -318,7 +334,7 @@ function migrateLegacyState(raw: Record<string, unknown>, now = new Date()) {
       coins: Math.max(1, Math.round(clampInt(item.xp, 1, 500, 20) / 10)),
       minutes: 15,
       createdAt: stamp,
-      checkIns: done ? [stamp] : [],
+      checkIns: done ? [parseLocalDate(legacyDate).toISOString()] : [],
       archived: false,
     };
   });
@@ -347,21 +363,36 @@ function migrateLegacyState(raw: Record<string, unknown>, now = new Date()) {
       usedAt: stamp,
     };
   });
+  const completedTaskRewards = state.tasks
+    .filter((task) => task.checkIns.length > 0)
+    .map((task) => ({
+      id: id('legacy_task_reward'),
+      sourceKey: `task:${task.id}:once`,
+      kind: 'task_reward' as const,
+      xpDelta: task.xp,
+      coinDelta: task.coins,
+      note: `旧版已完成任务：${task.title}`,
+      createdAt: stamp,
+      localDate: legacyDate,
+    }));
+  const rewardedXp = completedTaskRewards.reduce((sum, entry) => sum + entry.xpDelta, 0);
+  const rewardedCoins = completedTaskRewards.reduce((sum, entry) => sum + entry.coinDelta, 0);
   state.ledger = [
+    ...completedTaskRewards,
     {
       id: id('legacy_balance'),
       sourceKey: 'legacy:opening-balance',
       kind: 'legacy',
-      xpDelta: clampInt(raw.xp, 0, 1_000_000, 0),
-      coinDelta: clampInt(raw.gold, 0, 1_000_000, 0),
-      note: '从游戏化人生面板 v4 导入的期初余额',
+      xpDelta: clampInt(raw.xp, 0, 1_000_000, 0) - rewardedXp,
+      coinDelta: clampInt(raw.gold, 0, 1_000_000, 0) - rewardedCoins,
+      note: '旧版期初余额校准',
       createdAt: stamp,
-      localDate: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date)) ? String(raw.date) : localDate(now),
+      localDate: legacyDate,
     },
   ];
   state.journals = [
     {
-      localDate: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date)) ? String(raw.date) : localDate(now),
+      localDate: legacyDate,
       title: text(raw.todayTitle, '', 120),
       tomorrowSeed: text(raw.tomorrowSeed, '', 240),
       note: text(raw.notes, '', 3000),
@@ -458,4 +489,3 @@ export function serializeDeck(state: AppState, deckId: string) {
     2,
   );
 }
-

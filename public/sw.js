@@ -1,14 +1,26 @@
-const CACHE_NAME = 'lifequest-shell-v1';
+const CACHE_NAME = 'lifequest-shell-v2';
 const BASE = new URL('./', self.location.href);
-const SHELL = [
-  BASE.href,
+const SHELL_FILES = [
   new URL('manifest.webmanifest', BASE).href,
   new URL('icon-192.png', BASE).href,
   new URL('icon-512.png', BASE).href,
 ];
 
+async function precacheShell() {
+  const cache = await caches.open(CACHE_NAME);
+  const response = await fetch(BASE.href, { cache: 'reload' });
+  if (!response.ok) throw new Error('Unable to fetch the app shell.');
+  await cache.put(BASE.href, response.clone());
+  const html = await response.text();
+  const assetUrls = Array.from(html.matchAll(/<(?:script|link)[^>]+(?:src|href)=["']([^"']+)["']/gi))
+    .map((match) => new URL(match[1], BASE))
+    .filter((url) => url.origin === self.location.origin)
+    .map((url) => url.href);
+  await Promise.allSettled([...new Set([...SHELL_FILES, ...assetUrls])].map((url) => cache.add(url)));
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)));
+  event.waitUntil(precacheShell());
   self.skipWaiting();
 });
 
@@ -60,4 +72,3 @@ self.addEventListener('fetch', (event) => {
     }),
   );
 });
-
